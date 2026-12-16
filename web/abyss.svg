@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" fill="none">
+  <title>Abyss Core</title>
+  <defs>
+    <radialGradient id="sea" cx=".31" cy="0" r="1.06">
+      <stop stop-color="#13586b"/>
+      <stop offset=".58" stop-color="#082639"/>
+      <stop offset="1" stop-color="#041326"/>
+    </radialGradient>
+    <linearGradient id="rim" x2=".5" y2="1">
+      <stop stop-color="#60d9d8"/>
+      <stop offset=".5" stop-color="#1c677c"/>
+      <stop offset="1" stop-color="#123c57"/>
+    </linearGradient>
+    <linearGradient id="ice" x1=".34" y1="0" x2=".61" y2="1">
+      <stop stop-color="#e3fff9"/>
+      <stop offset=".48" stop-color="#59f9db"/>
+      <stop offset="1" stop-color="#0bbacf"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1=".8" x2="1" y2=".2">
+      <stop stop-color="#178bdb"/>
+      <stop offset=".53" stop-color="#19e0df"/>
+      <stop offset="1" stop-color="#acfff2"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#sea)" stroke="url(#rim)" stroke-width="2"/>
+  <path d="M18 88 55 24Q59 17 64 17T73 24L104 78Q94 85 83 81L64 46 47 76Q30 77 18 88Z" fill="url(#ice)"/>
+  <path d="M64 46 73 24 104 78Q94 85 83 81Z" fill="#059dbd" opacity=".38"/>
+  <circle cx="64" cy="70" r="7.2" fill="#ffca66"/>
+  <path d="M15 102Q36 74 68 85Q94 95 113 76Q101 111 65 101Q39 92 15 102Z" fill="url(#wave)"/>
+</svg>
