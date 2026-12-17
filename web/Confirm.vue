@@ -46,30 +46,32 @@ defineExpose({ ask });
 </template>
 <style scoped>
 dialog {
-  background: linear-gradient(135deg, #162535, #101c2b);
+  background: var(--surface);
   color: var(--fg);
   width: min(434px, 92vw);
-  border: 1px solid #344c60;
-  box-shadow: 0 26px 90px #000a;
-  border-radius: 20px;
+  border: none;
+  box-shadow: var(--elev-8);
+  border-radius: 4px;
   padding: 24px;
 }
 dialog[open] {
-  animation: rise 0.22s ease-out;
+  animation: rise 0.22s cubic-bezier(0.4,0,0.2,1);
 }
 dialog::backdrop {
-  background: #040912b8;
-  backdrop-filter: blur(6px);
+  background: rgba(0,0,0,0.5);
+  backdrop-filter: blur(4px);
 }
 p {
   white-space: pre-wrap;
   max-height: 48dvh;
   overflow: auto;
-  color: #c3d6df;
+  color: var(--fg-medium);
   margin: 20px 0 28px;
+  line-height: 1.6;
 }
 .row {
   justify-content: flex-end;
+  gap: 8px;
 }
 .row button {
   min-width: 86px;
@@ -78,12 +80,19 @@ p {
   background: none;
   border: 0;
   padding: 4px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--muted);
 }
 .risk h3 svg {
-  color: #fbb991;
+  color: var(--color-rust);
 }
 .risk .primary {
-  background: #ffac8a;
-  color: #431803;
+  background: var(--color-rust);
+  color: #ffffff;
+  border-color: transparent;
+}
+.risk .primary:hover:not(:disabled) {
+  background: #d42c00;
 }
 </style>
