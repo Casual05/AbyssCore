@@ -37,23 +37,23 @@ const events = ["加入", "离开", "开局", "局末", "死亡"];
   gap: 6px;
 }
 [data-kind="信息"] {
-  --accent: #8ccaff;
+  --accent: light-dark(#205f99, #8ccaff);
 }
 [data-kind="警告"] {
-  --accent: #ffc782;
+  --accent: var(--color-amber);
 }
 [data-kind="错误"] {
-  --accent: #ff948e;
+  --accent: var(--color-pink);
 }
 button,
 select {
-  color: #b7c9dc;
+  color: var(--fg);
   font-size: 14px;
   min-height: 40px;
   padding: 6px;
   gap: 6px;
   white-space: nowrap;
-  background: #0c1826;
+  background: var(--base);
   border-color: var(--edge);
 }
 i {
@@ -66,7 +66,7 @@ button[aria-pressed="true"],
 select.selected {
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 45%, var(--edge));
-  background: color-mix(in srgb, var(--accent) 12%, #0b1825);
+  background: color-mix(in srgb, var(--accent) 12%, var(--base));
   font-weight: 600;
 }
 @media (max-width: 480px) {

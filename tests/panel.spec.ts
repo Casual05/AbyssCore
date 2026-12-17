@@ -54,6 +54,20 @@ test("isolated demo lifecycle", async ({ page, request }) => {
     await page.screenshot({ path: ".tools/login.png" });
     await click("初始化面板");
     await expect(page.getByText("实时连接")).toBeVisible();
+    const theme = page.getByRole("button", { name: /^切换主题/ });
+    const html = page.locator("html");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(html).toHaveCSS("color-scheme", "dark");
+    await theme.click();
+    await expect(html).toHaveCSS("color-scheme", "light");
+    await page.reload();
+    await expect(theme).toHaveAccessibleName("切换主题，当前为浅色");
+    await page.emulateMedia({ colorScheme: "light" });
+    await theme.click();
+    await expect(html).toHaveCSS("color-scheme", "dark");
+    await theme.click();
+    await expect(html).toHaveCSS("color-scheme", "light");
+    await expect(theme).toHaveAccessibleName("切换主题，当前为跟随系统");
     await click("开服");
     await expect(page.getByText("Diver joined the server")).toBeVisible();
     await expect(page.getByText("中文模组加载完成", { exact: true })).toHaveCSS(

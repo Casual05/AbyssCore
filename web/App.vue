@@ -2,7 +2,7 @@
 import { version } from "../package.json";
 import { ref, computed, onMounted, nextTick, watch } from "vue";
 import {
-  CheckCircle2,
+  Monitor, Sun, Moon, CheckCircle2,
   CircleAlert,
   Waves,
   Settings2,
@@ -907,6 +907,22 @@ watch(page, () => {
   filter.value = "";
   consoleKind.value = "";
 });
+
+const themes = {
+  system: { label: "跟随系统", icon: Monitor },
+  light: { label: "浅色", icon: Sun },
+  dark: { label: "深色", icon: Moon },
+};
+const savedTheme = localStorage.getItem("abyss-theme");
+const theme = ref<keyof typeof themes>(savedTheme === "light" || savedTheme === "dark" ? savedTheme : "system");
+watch(theme, (value) => {
+  if (value === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = value;
+}, { immediate: true });
+function cycleTheme() {
+  theme.value = theme.value === "system" ? "light" : theme.value === "light" ? "dark" : "system";
+  localStorage.setItem("abyss-theme", theme.value);
+}
 </script>
 <template>
   <Confirm ref="dialog" />
@@ -1018,7 +1034,8 @@ watch(page, () => {
         ><span class="warn" v-if="!session.fingerprint">HTTP 明文</span
         ><span class="signal" :class="{ on: connected }"
           ><i />{{ connected ? "实时连接" : "连接中断" }}</span
-        ><button class="account" @click="go(8, 3)" title="访问与密码">
+        ><button class="theme-toggle" @click="cycleTheme" :title="'切换主题，当前为' + themes[theme].label" :aria-label="'切换主题，当前为' + themes[theme].label">
+<component :is="themes[theme].icon" /></button><button class="account" @click="go(8, 3)" title="访问与密码">
           <ShieldCheck /> <span class="desktop">管理员</span>
         </button>
       </header>

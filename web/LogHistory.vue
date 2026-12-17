@@ -138,7 +138,7 @@ summary {
   display: flex;
   gap: 8px;
   align-items: center;
-  background: #172b3b;
+  background: var(--surface-raised);
   color: var(--fg);
   padding: 11px;
   border-radius: 8px;
@@ -165,7 +165,7 @@ summary small {
   padding: 10px 4px;
 }
 time {
-  color: #a7bed2;
+  color: var(--fg-medium);
   font-size: 13px;
 }
 @media (max-width: 660px) {

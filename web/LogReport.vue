@@ -225,7 +225,7 @@ section {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   text-align: center;
   margin: 14px 0 0;
-  background: #0b1725;
+  background: var(--base);
   border-radius: 10px;
   padding: 13px 0;
   row-gap: 20px;
@@ -234,7 +234,7 @@ section {
   border-left: 1px solid var(--edge);
 }
 dt {
-  color: #a6b9cc;
+  color: var(--fg-medium);
   font-size: 13px;
 }
 dd {
@@ -248,10 +248,10 @@ dd {
   font-size: clamp(13px, 1.35vw, 18px);
 }
 .fault {
-  color: #ff948e;
+  color: var(--color-pink);
 }
 .caution {
-  color: #ffc782;
+  color: var(--color-amber);
 }
 .sample,
 .breakdown > div {
@@ -267,7 +267,7 @@ dd {
   margin-top: 4px;
 }
 .sample span:first-child {
-  color: #c0d1e3;
+  color: var(--fg);
   font-weight: 600;
 }
 .players .bar button {
@@ -301,13 +301,13 @@ li small {
 }
 .meter {
   height: 5px;
-  background: #24364a;
+  background: var(--edge-strong);
   border-radius: 3px;
 }
 .meter div {
   height: 100%;
   border-radius: inherit;
-  background: #56cbbb;
+  background: var(--primary);
 }
 li:first-child > small {
   color: var(--mint);
@@ -362,7 +362,7 @@ pre {
     "Microsoft YaHei",
     monospace;
   padding: 12px;
-  background: #0b1725;
+  background: var(--base);
   border-radius: 8px;
   margin: 0 0 12px;
   max-height: 50vh;
@@ -378,7 +378,7 @@ pre {
   align-items: center;
   margin-top: 14px;
   gap: 14px;
-  color: #aec4d7;
+  color: var(--fg-medium);
   font-size: 13px;
 }
 .pager button {
@@ -397,7 +397,7 @@ pre {
 }
 .breakdown > div {
   margin-top: 8px;
-  color: #bdd0e1;
+  color: var(--fg);
 }
 .breakdown b {
   flex: none;

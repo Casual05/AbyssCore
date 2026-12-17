@@ -221,7 +221,7 @@ function numberInput(k: string, e: Event, scale: number) {
   display: flex;
   align-items: center;
   gap: 12px;
-  color: #ffc782;
+  color: var(--color-amber);
   font-size: 13px;
 }
 .running-note button {
@@ -247,7 +247,7 @@ function numberInput(k: string, e: Event, scale: number) {
   padding: 10px;
   background: transparent;
   border-color: transparent;
-  color: #b1c9d6;
+  color: var(--fg-medium);
 }
 .groups small {
   flex: none;
@@ -255,7 +255,7 @@ function numberInput(k: string, e: Event, scale: number) {
 }
 .groups button.active,
 .groups button:hover {
-  background: #143638;
+  background: var(--overlay-hover);
   color: var(--mint);
 }
 .groups button.active small {
@@ -290,7 +290,7 @@ textarea {
   min-width: 0;
 }
 textarea {
-  background: #08151f;
+  background: var(--base);
   color: inherit;
   font: inherit;
   border: 1px solid var(--edge);
@@ -311,7 +311,7 @@ input[type="range"] + input {
   border-radius: 20px;
   width: 46px;
   display: block;
-  background: #334956;
+  background: var(--edge-strong);
   padding: 4px;
 }
 .switch i {
@@ -319,13 +319,13 @@ input[type="range"] + input {
   border-radius: 50%;
   width: 16px;
   height: 16px;
-  background: #cfdee7;
+  background: var(--surface);
 }
 .switch[aria-checked="true"] {
   background: var(--mint);
 }
 .switch[aria-checked="true"] i {
-  background: #082328;
+  background: var(--overlay-hover);
   transform: translateX(20px);
 }
 @media (max-width: 1000px) {
@@ -346,10 +346,10 @@ input[type="range"] + input {
     gap: 4px;
     font-size: 13px;
     border-color: var(--edge);
-    background: #0c1826;
+    background: var(--base);
   }
   .groups button.active {
-    border-color: #28625f;
+    border-color: var(--primary);
   }
 }
 @media (max-width: 660px) {

@@ -115,11 +115,11 @@ function key(e: KeyboardEvent) {
   max-width: 520px;
   max-height: min(158px, 32dvh);
   overflow: auto;
-  border: 1px solid #345467;
-  border-radius: 12px;
-  background: #101e2e;
-  box-shadow: 0 8px 30px #01071080;
-  animation: rise 0.14s ease-out;
+  border: none;
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: var(--elev-4);
+  animation: rise 0.14s cubic-bezier(0.4,0,0.2,1);
 }
 #suggestions button {
   display: flex;
@@ -131,17 +131,20 @@ function key(e: KeyboardEvent) {
   background: transparent;
   min-height: 38px;
   overflow-wrap: anywhere;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  color: var(--fg);
 }
 #suggestions button[aria-selected="true"],
 #suggestions button:hover {
-  background: #174047;
+  background: var(--overlay-hover);
+  color: var(--primary);
 }
 strong {
-  font:
-    600 14px Consolas,
-    monospace;
+  font: 500 14px var(--font-mono);
 }
 small {
-  color: #bbcfde;
+  color: var(--muted);
 }
 </style>
