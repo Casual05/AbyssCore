@@ -94,42 +94,46 @@ onUnmounted(() => window.removeEventListener("keydown", hotkey));
 </template>
 <style scoped>
 .jump {
-  height: 34px;
+  height: 36px;
   font-size: 12px;
-  color: #99b2c9;
-  border: 1px solid #24344a;
-  background: #0f1b2b;
+  color: var(--muted);
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  letter-spacing: 0.04em;
+  text-transform: none;
+  border-radius: 4px;
 }
 .jump svg {
   width: 15px;
 }
 kbd {
-  border-radius: 4px;
-  border: 1px solid var(--edge);
+  border-radius: 2px;
+  border: 1px solid var(--edge-strong);
   padding: 0 5px;
   font-size: 11px;
+  background: var(--overlay);
 }
 dialog {
   width: min(460px, 92vw);
   margin: 12vh auto auto;
   color: var(--fg);
-  background: #101f30;
-  border: 1px solid #314356;
-  border-radius: 16px;
+  background: var(--surface);
+  border: none;
+  border-radius: 4px;
   padding: 0;
-  box-shadow: 0 36px 80px #0008;
+  box-shadow: var(--elev-8);
 }
 dialog[open] {
-  animation: rise 0.2s;
+  animation: rise 0.2s cubic-bezier(0.4,0,0.2,1);
 }
 dialog::backdrop {
-  background: #020914b8;
-  backdrop-filter: blur(6px);
+  background: rgba(0,0,0,0.5);
+  backdrop-filter: blur(4px);
 }
 .lookup {
   display: flex;
   align-items: center;
-  padding: 13px 18px;
+  padding: 12px 16px;
   gap: 10px;
   border-bottom: 1px solid var(--edge);
 }
@@ -139,13 +143,18 @@ dialog::backdrop {
   border: 0;
   box-shadow: none;
   padding: 6px;
+  text-transform: none;
+  letter-spacing: 0;
 }
 .lookup button {
   padding: 4px 8px;
   font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--muted);
 }
 .results {
-  padding: 10px;
+  padding: 8px;
   max-height: 55dvh;
   overflow: auto;
 }
@@ -154,11 +163,20 @@ dialog::backdrop {
   background: none;
   border: 0;
   width: 100%;
-  padding: 12px;
+  padding: 11px 12px;
+  border-radius: 2px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  color: var(--fg);
+}
+.results button:hover {
+  background: var(--overlay-hover);
+  color: var(--primary);
 }
 .results .chosen {
-  color: var(--mint);
-  background: #163744;
+  color: var(--primary);
+  background: var(--overlay-hover);
 }
 .chosen svg:last-child {
   margin-left: auto;

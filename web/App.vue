@@ -135,6 +135,19 @@ watch(
   },
   { immediate: true },
 );
+const theme = ref(localStorage.getItem("abyss-theme") || "system");
+watch(
+  theme,
+  (val) => {
+    if (val === "system") document.documentElement.removeAttribute("data-theme");
+    else document.documentElement.setAttribute("data-theme", val);
+    localStorage.setItem("abyss-theme", val);
+  },
+  { immediate: true },
+);
+function cycleTheme() {
+  theme.value = theme.value === "system" ? "light" : theme.value === "light" ? "dark" : "system";
+}
 const overview = ref<any>({}),
   section = ref(0),
   modsSection = ref(0),
@@ -979,6 +992,9 @@ watch(page, () => {
         ><span class="warn" v-if="!session.fingerprint">HTTP 明文</span
         ><span class="signal" :class="{ on: connected }"
           ><i />{{ connected ? "实时连接" : "连接中断" }}</span
+        ><button class="theme-toggle" @click="cycleTheme" :title="'主题：' + theme">
+          <component :is="theme === 'dark' ? 'span' : theme === 'light' ? 'span' : 'span'">{{ theme === 'dark' ? '🌙' : theme === 'light' ? '☀️' : '🖥️' }}</component>
+        </button
         ><button class="account" @click="go(8, 3)" title="访问与密码">
           <ShieldCheck /> <span class="desktop">管理员</span>
         </button>

@@ -220,21 +220,29 @@ function numberInput(k: string, e: Event, scale: number) {
 }
 .groups {
   display: grid;
-  gap: 4px;
+  gap: 2px;
   position: sticky;
   top: 12px;
 }
 .groups button {
   justify-content: space-between;
-  padding: 10px;
+  padding: 10px 12px;
   background: transparent;
   border-color: transparent;
-  color: #b1c9d6;
+  color: var(--fg-medium);
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  border-radius: var(--radius-btn);
 }
-.groups button.active,
 .groups button:hover {
-  background: #143638;
-  color: var(--mint);
+  background: var(--overlay-hover);
+  color: var(--primary);
+}
+.groups button.active {
+  background: var(--overlay-hover);
+  color: var(--primary);
+  font-weight: 500;
 }
 .entry {
   display: grid;
@@ -247,10 +255,12 @@ function numberInput(k: string, e: Event, scale: number) {
 }
 .entry small {
   display: block;
-  font-family: Consolas, monospace;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
 }
 .changed strong {
-  color: var(--mint);
+  color: var(--primary);
 }
 .control {
   display: flex;
@@ -265,18 +275,27 @@ textarea {
   min-width: 0;
 }
 textarea {
-  background: #08151f;
-  color: inherit;
+  background: var(--surface);
+  color: var(--fg);
   font: inherit;
-  border: 1px solid var(--edge);
-  border-radius: 6px;
+  border: 1px solid var(--edge-strong);
+  border-radius: var(--radius-input);
   resize: vertical;
   padding: 8px;
 }
+textarea:focus {
+  border-color: var(--primary);
+  border-width: 2px;
+  outline: none;
+  box-shadow: 0 0 0 4px rgba(98,0,238,0.08);
+}
 input[type="range"] {
-  accent-color: var(--mint);
+  accent-color: var(--primary);
   padding: 0;
   flex: 1;
+  border: none;
+  box-shadow: none;
+  background: transparent;
 }
 input[type="range"] + input {
   width: 94px;
@@ -286,21 +305,25 @@ input[type="range"] + input {
   border-radius: 20px;
   width: 46px;
   display: block;
-  background: #334956;
+  background: var(--edge-strong);
   padding: 4px;
+  border: none;
+  box-shadow: none;
+  transition: background 250ms cubic-bezier(0.4,0,0.2,1);
 }
 .switch i {
   display: block;
   border-radius: 50%;
   width: 16px;
   height: 16px;
-  background: #cfdee7;
+  background: var(--surface);
+  transition: transform 250ms cubic-bezier(0.4,0,0.2,1);
 }
 .switch[aria-checked="true"] {
-  background: var(--mint);
+  background: var(--primary);
 }
 .switch[aria-checked="true"] i {
-  background: #082328;
+  background: var(--on-primary);
   transform: translateX(20px);
 }
 @media (max-width: 1000px) {
