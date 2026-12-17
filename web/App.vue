@@ -40,6 +40,9 @@ import {
   Download,
 } from "lucide-vue-next";
 import ServerEditor from "./ServerEditor.vue";
+import LogReport from "./LogReport.vue";
+import LogHistory from "./LogHistory.vue";
+import LogKindFilter from "./LogKindFilter.vue";
 import CommandInput from "./CommandInput.vue";
 import { permissions, playerArg } from "./commands";
 import TerminalText from "./TerminalText.vue";
@@ -48,7 +51,16 @@ import Jump from "./Jump.vue";
 import Confirm from "./Confirm.vue";
 import Spark from "./Spark.vue";
 import Sea from "./Sea.vue";
-import { api, request, labels, time, duration, exportFile } from "./api";
+import {
+  api,
+  request,
+  labels,
+  time,
+  duration,
+  exportFile,
+  type LogPage,
+  type Report,
+} from "./api";
 const wideLogin = window.innerWidth > 850;
 const titles = [
   "总览",
@@ -96,6 +108,7 @@ function trackScroll() {
 const box = ref<HTMLElement>(),
   cmd = ref(""),
   filter = ref(""),
+  consoleKind = ref(""),
   paused = ref(false),
   frozen = ref<any[]>([]),
   history = ref<string[]>([]),
@@ -116,10 +129,9 @@ const mods = ref<any>({}),
   zip = ref<File>(),
   details = ref<any[]>([]),
   saves = ref<any>({}),
-  results = ref<any[]>([]),
-  report = ref<any>({}),
-  kind = ref(""),
-  query = ref(""),
+  logPage = ref<LogPage>({ items: [], dates: [], more: false }),
+  logFilter = ref({ Period: "", Name: "", Value: "" }),
+  report = ref<Report>(),
   loading = ref(false),
   player = ref(""),
   perm = ref("Kick");
@@ -387,7 +399,7 @@ function connect() {
           )
           .at(-1);
         if (notice) notify(notice.Msg, /失败|错误|未执行/.test(notice.Msg));
-        if (page.value === 6) safe(refresh);
+        if (page.value === 6 && !logsSection.value) safe(refresh);
       }
     }
   };
@@ -414,8 +426,11 @@ async function go(n: number, tab = 0) {
   drawer.value = false;
   if (n === 8) section.value = tab;
   if (n === 4) modsSection.value = tab;
-  if (n === 6) logsSection.value = tab;
   if (n === page.value) {
+    if (n === 6 && logsSection.value !== tab) {
+      logsSection.value = tab;
+      safe(refresh);
+    }
     window.scrollTo(0, 0);
     return;
   }
@@ -424,6 +439,7 @@ async function go(n: number, tab = 0) {
     !(await ask("离开会丢弃本页尚未保存的修改。", "丢弃并离开"))
   )
     return;
+  if (n === 6) logsSection.value = tab;
   page.value = n;
   window.scrollTo(0, 0);
   safe(refresh);
@@ -434,7 +450,7 @@ async function reloadPage() {
     await refresh();
 }
 let loadID = 0;
-async function refresh() {
+async function refresh(appendLogs = false) {
   const ticket = ++loadID;
   failure.value = "";
 
@@ -461,10 +477,23 @@ async function refresh() {
     }
     if (p === 5) saves.value = await api("saves");
     if (p === 6) {
-      report.value = await api("report");
-      results.value = (
-        await api("logs", { Name: kind.value, Value: query.value })
-      ).reverse();
+      if (logsSection.value) {
+        const current = logPage.value;
+        const data = await api("logs.page", {
+          ...logFilter.value,
+          Before: appendLogs ? current.items.at(-1)?.ID : 0,
+        });
+        if (ticket !== loadID) return;
+        if (appendLogs) {
+          current.items.push(...data.items);
+          current.more = data.more;
+        } else {
+          logPage.value = data;
+        }
+      } else {
+        const stats = await api("report");
+        if (ticket === loadID) report.value = stats;
+      }
     }
     if (p >= 7) {
       const cfg = await api("config");
@@ -546,11 +575,20 @@ function pause() {
   follow.value = true;
   scroll();
 }
-const visible = computed(() =>
-  (paused.value ? frozen.value : logs.value)
-    .filter((l) => l.Msg.toLowerCase().includes(filter.value.toLowerCase()))
-    .slice(page.value === 0 ? -7 : -1000),
-);
+const visible = computed(() => {
+  const entries = paused.value ? frozen.value : logs.value;
+  if (page.value === 0) return entries.slice(-7);
+  const text = filter.value.toLowerCase();
+  return entries.filter(
+    (l) =>
+      (!consoleKind.value || l.Kind === consoleKind.value) &&
+      (!text || l.Msg.toLowerCase().includes(text)),
+  );
+});
+watch([consoleKind, filter], () => {
+  follow.value = true;
+  scroll();
+});
 const metrics = computed(() =>
   !running.value
     ? [
@@ -867,6 +905,7 @@ watch(page, () => {
   paused.value = false;
   follow.value = true;
   filter.value = "";
+  consoleKind.value = "";
 });
 </script>
 <template>
@@ -1100,20 +1139,25 @@ watch(page, () => {
         </template>
         <div v-if="[0, 1].includes(page)" :class="{ bridge: !page }">
           <section class="console">
-            <div class="bar">
+            <div class="bar" :class="{ 'console-filters': page }">
               <h3>
                 <Terminal />实时控制台
                 <i v-if="connected && running" class="liveDot" />
               </h3>
               <button class="quiet" v-if="!page" @click="go(1)">
                 展开 <ArrowUpRight /></button
-              ><template v-else
-                ><input v-model="filter" placeholder="筛选输出" /><button
-                  @click="pause"
-                >
+              ><template v-else>
+                <LogKindFilter v-model="consoleKind" />
+                <input
+                  v-model="filter"
+                  type="search"
+                  aria-label="筛选输出"
+                  placeholder="筛选输出"
+                />
+                <button @click="pause">
                   {{ paused ? "继续" : "暂停" }}
-                </button></template
-              >
+                </button>
+              </template>
             </div>
             <div
               class="output"
@@ -1127,7 +1171,13 @@ watch(page, () => {
                 }}</em
                 ><TerminalText :entry="l" />
               </div>
-              <p v-if="!visible.length">等待服务器输出…</p>
+              <p v-if="!visible.length">
+                {{
+                  consoleKind || filter
+                    ? "没有符合筛选条件的输出"
+                    : "等待服务器输出…"
+                }}
+              </p>
             </div>
             <button
               v-if="!follow && !paused"
@@ -1560,89 +1610,35 @@ watch(page, () => {
         </section>
         <template v-if="page === 6"
           ><div class="tabs">
-            <button :class="{ active: !logsSection }" @click="logsSection = 0">
+            <button :class="{ active: !logsSection }" @click="go(6)">
               统计与报告</button
-            ><button :class="{ active: logsSection }" @click="logsSection = 1">
+            ><button :class="{ active: logsSection }" @click="go(6, 1)">
               历史日志
             </button>
           </div>
-          <section v-show="!logsSection" class="pad">
-            <div class="bar">
-              <h3>过去 24 小时</h3>
-              <button
-                @click="
-                  safe(() =>
-                    act(
-                      'ai',
-                      {},
-                      '将近期过滤后的游戏日志发送至 OpenCode Go，可能含玩家标识。继续？',
-                    ),
-                  )
-                "
-              >
-                AI 分析
-              </button>
-            </div>
-            <div class="row">
-              <span class="chip" v-for="(n, k) in report.counts"
-                >{{ k }} · {{ n }}</span
-              >
-            </div>
-            <p>
-              最近一万条记录中的局次与玩家加入次数。死亡包含生物，来源重复可能影响统计。
-            </p>
-            <div class="row">
-              <span v-for="(v, k) in report.players">{{ k }} × {{ v }}</span>
-            </div>
-            <details v-for="r in report.rounds?.slice(0, 30)">
-              <summary>
-                {{ time(r.start) }} ·
-                {{ r.end ? duration(r.end - r.start) : "未结束或记录不全" }} ·
-                加入 {{ r.joins }} · 死亡 {{ r.death }} · 错误 {{ r.errors }} ·
-                观测峰值 {{ r.peak || "—" }}
-              </summary>
-              <pre>{{ r.notes.join("\n") || "无可用事件" }}</pre>
-            </details>
-            <details>
-              <summary>死因与错误汇总</summary>
-              <p v-for="(n, k) in report.causes">{{ k }} × {{ n }}</p>
-              <p v-for="(n, k) in report.faults">{{ k }} × {{ n }}</p>
-            </details>
-            <details v-for="s in report.ai">
-              <summary>{{ s.split("\n")[0] }}</summary>
-              <pre>{{ s }}</pre>
-            </details>
-          </section>
-          <section v-show="logsSection" class="pad">
-            <form class="row" @submit.prevent="safe(refresh)">
-              <input v-model="query" placeholder="搜索记录" /><select
-                v-model="kind"
-              >
-                <option value="">全部事件</option>
-                <option
-                  v-for="k in [
-                    '错误',
-                    '警告',
-                    '死亡',
-                    '加入',
-                    '离开',
-                    '开局',
-                    '局末',
-                    '信息',
-                  ]"
-                >
-                  {{ k }}
-                </option></select
-              ><button>查询</button>
-            </form>
-            <p v-if="!results.length">未找到匹配记录</p>
-            <div class="records">
-              <div v-for="l in results" class="line" :class="l.Kind">
-                <small>{{ time(l.T) }} · {{ l.Src }} / {{ l.Kind }}</small
-                ><TerminalText :entry="l" />
-              </div>
-            </div></section
-        ></template>
+          <LogReport
+            v-if="report"
+            v-show="!logsSection"
+            :report="report"
+            @analyze="
+              safe(() =>
+                act(
+                  'ai',
+                  {},
+                  '将近期过滤后的游戏日志发送至 OpenCode Go，可能含玩家标识。继续？',
+                ),
+              )
+            "
+          />
+          <LogHistory
+            v-if="logsSection"
+            v-model="logFilter"
+            :data="logPage"
+            :loading="loading"
+            @search="safe(refresh)"
+            @more="safe(() => refresh(true))"
+          />
+        </template>
         <section class="pad" v-if="page === 7">
           <h3>每日计划</h3>
           <p>

@@ -103,33 +103,38 @@ function numberInput(k: string, e: Event, scale: number) {
         <Save />保存配置 {{ changes || "" }}
       </button>
     </div>
-    <div class="row">
+    <div class="row field-search">
       <Search /><input
         v-model="search"
+        aria-label="搜索服务器参数"
         placeholder="跨分类搜索中文名称或 XML 字段"
-      /><button :class="{ active: modified }" @click="modified = !modified">
+      /><button
+        :class="{ active: modified }"
+        :aria-pressed="modified"
+        @click="modified = !modified"
+      >
         仅看改动 · {{ changes }}
       </button>
     </div>
-    <p v-if="running" class="warn">
-      可以先编辑，停服后保存。修改前会自动备份原件。<button
-        @click="$emit('stop')"
-      >
-        停服并保留编辑内容
-      </button>
-    </p>
+    <div v-if="running" class="running-note">
+      <span>运行中可编辑，停服后保存。<span>保存前自动备份。</span></span>
+      <button @click="$emit('stop')">停服并保留编辑</button>
+    </div>
     <div class="split">
-      <div class="groups">
+      <div class="groups" role="group" aria-label="参数分类">
         <button
           v-for="g in groups"
+          :key="g"
           :class="{ active: !search && !modified && group === g }"
+          :aria-pressed="!search && !modified && group === g"
           @click="
             group = g;
             search = '';
             modified = false;
           "
         >
-          {{ g }}<small>{{ fields.filter((x) => x.group === g).length }}</small>
+          <span>{{ g }}</span>
+          <small>{{ fields.filter((x) => x.group === g).length }}</small>
         </button>
       </div>
       <div>
@@ -212,6 +217,17 @@ function numberInput(k: string, e: Event, scale: number) {
   </section>
 </template>
 <style scoped>
+.running-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #ffc782;
+  font-size: 13px;
+}
+.running-note button {
+  flex: none;
+  padding: 8px 10px;
+}
 .split {
   display: grid;
   grid-template-columns: 175px minmax(0, 1fr);
@@ -226,15 +242,24 @@ function numberInput(k: string, e: Event, scale: number) {
 }
 .groups button {
   justify-content: space-between;
+  text-align: left;
+  overflow-wrap: anywhere;
   padding: 10px;
   background: transparent;
   border-color: transparent;
   color: #b1c9d6;
 }
+.groups small {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
 .groups button.active,
 .groups button:hover {
   background: #143638;
   color: var(--mint);
+}
+.groups button.active small {
+  color: inherit;
 }
 .entry {
   display: grid;
@@ -305,15 +330,52 @@ input[type="range"] + input {
 }
 @media (max-width: 1000px) {
   .split {
-    display: block;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
   }
   .groups {
     position: static;
-    display: flex;
-    overflow: auto;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr));
+    gap: 6px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--edge);
   }
   .groups button {
-    white-space: nowrap;
+    min-height: 40px;
+    padding: 7px 9px;
+    gap: 4px;
+    font-size: 13px;
+    border-color: var(--edge);
+    background: #0c1826;
+  }
+  .groups button.active {
+    border-color: #28625f;
+  }
+}
+@media (max-width: 660px) {
+  .groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .field-search button {
+    width: 100%;
+    padding: 7px;
+    font-size: 13px;
+  }
+  .running-note {
+    font-size: 12px;
+    line-height: 1.65;
+  }
+  .running-note span span {
+    display: block;
+  }
+  .running-note button {
+    padding: 9px 8px;
+  }
+}
+@media (max-width: 350px) {
+  .groups button {
+    padding-inline: 6px;
+    font-size: 12px;
   }
 }
 @media (max-width: 650px) {

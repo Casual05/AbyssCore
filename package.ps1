@@ -22,8 +22,8 @@ $files = @(
  'app_test.go','console_encoding.go','console_encoding_test.go','files.go','game.go',
  'main.go','opencode.go','pack.go','paths.go','pty_windows.go','tasks.go','upgrade_test.go',
  'tests/panel.spec.ts','tests/setup.spec.ts',
- 'web/api.ts','web/App.vue','web/CommandInput.vue','web/commands.ts','web/Confirm.vue',
- 'web/europa.png','web/Jump.vue','web/main.ts','web/Sea.vue','web/ServerEditor.vue',
+ 'web/api.ts','web/App.vue','web/CommandInput.vue','web/commands.ts','web/Confirm.vue','web/LogKindFilter.vue',
+ 'web/europa.png','web/Jump.vue','web/LogHistory.vue','web/LogReport.vue','web/main.ts','web/Sea.vue','web/ServerEditor.vue',
  'web/serverFields.json','web/Spark.vue','web/style.css','web/TerminalText.vue'
 )
 Add-Type -AssemblyName System.IO.Compression.FileSystem

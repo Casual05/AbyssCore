@@ -60,6 +60,8 @@ func action(q Request) (any, error) {
 		return true, command(q.Value)
 	case "logs":
 		return history(0, q.Value, q.Name, 1500), nil
+	case "logs.page":
+		return logPage(q)
 	case "settings", "settings.save":
 		return settings(q)
 	case "mods", "mods.save":
@@ -240,7 +242,7 @@ func report() J {
 			faults[l.Msg]++
 		}
 		if l.Kind == "开局" {
-			current = J{"start": l.T, "death": 0, "errors": 0, "joins": 0, "peak": len(active), "notes": []string{}}
+			current = J{"id": l.ID, "start": l.T, "death": 0, "errors": 0, "joins": 0, "peak": len(active), "notes": []string{}}
 			rounds = append(rounds, current)
 		}
 		if l.Kind == "加入" {
@@ -277,6 +279,42 @@ func aiResults() []string { var results []string; load("reports", &results); ret
 
 var aiBusy bool
 
+func analysisLines(reason, key string) []string {
+	if reason == "test" {
+		return []string{"仅回复连接成功"}
+	}
+	// AI never opens sealed rows, even after the room password changes.
+	rows, err := a.db.Query(`SELECT t,kind,msg FROM
+		(SELECT id,t,src,kind,msg,sealed FROM events ORDER BY id DESC LIMIT 2000)
+		WHERE sealed='' AND src IN ('游戏','终端') AND t>=? ORDER BY id DESC`, time.Now().Unix()-86400)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var lines []string
+	length := 0
+	for rows.Next() {
+		var l Entry
+		if rows.Scan(&l.T, &l.Kind, &l.Msg) != nil {
+			continue
+		}
+		s := redact(logText(l.Msg))
+		if strings.Contains(s, key) || len(s) > 1000 || s == redactedLine {
+			continue
+		}
+		length += len(s)
+		if length > 18000 {
+			break
+		}
+		lines = append(lines, time.Unix(l.T, 0).Format("15:04:05")+" "+s)
+		if reason == "局末" && l.Kind == "开局" {
+			break
+		}
+	}
+	slices.Reverse(lines)
+	return lines
+}
+
 func analyze(reason string) {
 	a.Lock()
 	if aiBusy || a.login.Key == "" || a.c.Model == "" {
@@ -298,31 +336,8 @@ func analyze(reason string) {
 		a.Unlock()
 		return
 	}
-	lines := []string{}
-	length := 0
-	logs := history(0, "", "", 2000)
-	for i := len(logs) - 1; i >= 0; i-- {
-		l := logs[i]
-		if l.Src != "游戏" && l.Src != "终端" || l.T < time.Now().Unix()-86400 {
-			continue
-		}
-		s := redact(l.Msg)
-		if strings.Contains(s, key) || len(s) > 1000 || s == "[已过滤敏感行]" {
-			continue
-		}
-		length += len(s)
-		if length > 18000 {
-			break
-		}
-		lines = append(lines, time.Unix(l.T, 0).Format("15:04:05")+" "+s)
-		if reason == "局末" && l.Kind == "开局" {
-			break
-		}
-	}
-	slices.Reverse(lines)
-	if reason == "test" {
-		lines = []string{"仅回复连接成功"}
-	} else if len(lines) == 0 {
+	lines := analysisLines(reason, key)
+	if len(lines) == 0 {
 		event("AI", "近 24 小时没有可分析的游戏日志")
 		a.Unlock()
 		return

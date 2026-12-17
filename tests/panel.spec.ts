@@ -1,6 +1,7 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 test.use({ launchOptions: { channel: "chrome" }, ignoreHTTPSErrors: true });
 test("isolated demo lifecycle", async ({ page, request }) => {
@@ -66,6 +67,17 @@ test("isolated demo lifecycle", async ({ page, request }) => {
     await page.locator(".toast").click();
     await page.waitForTimeout(360);
     await page.screenshot({ path: ".tools/dashboard.png", fullPage: true });
+    const desktop = page.viewportSize()!;
+    await nav("服务器设置");
+    await expect(page.locator(".running-note")).toBeVisible();
+    await expect(page.locator(".groups button")).toHaveCount(11);
+    await page.setViewportSize({ width: 400, height: 870 });
+    await page.mouse.move(0, 0);
+    await page.screenshot({
+      path: ".tools/settings-running.png",
+      animations: "disabled",
+    });
+    await page.setViewportSize(desktop);
     await page.keyboard.press("Control+k");
     await page.getByLabel("搜索页面").fill("运行策略");
     await page.keyboard.press("Enter");
@@ -114,6 +126,39 @@ test("isolated demo lifecycle", async ({ page, request }) => {
 
     await page.locator(".input input").press("Enter");
     await expect(page.getByText("1 : Diver")).toBeVisible();
+    await post("send", { Value: "Warning: high latency" });
+    await post("send", { Value: "Error: missing mod" });
+    const output = page.locator(".output");
+    await expect(output).toContainText("模拟回执 · Warning: high latency");
+    await expect(output).toContainText("模拟回执 · Error: missing mod");
+    await click("暂停");
+    await click("警告");
+    // ConPTY may echo the command in addition to the server response.
+    await expect(output.locator("> div:not(.警告)")).toHaveCount(0);
+    await expect(output).toContainText("模拟回执 · Warning: high latency");
+    await page.getByPlaceholder("筛选输出").fill("missing");
+    await expect(output).toContainText("没有符合筛选条件的输出");
+    await click("错误");
+    await expect(output.locator("> div:not(.错误)")).toHaveCount(0);
+    await expect(output).toContainText("模拟回执 · Error: missing mod");
+    await page.getByPlaceholder("筛选输出").clear();
+    await click("信息");
+    await expect(output).toContainText("1 : Diver");
+    await expect(output.locator("> div:not(.信息)")).toHaveCount(0);
+    await page.getByLabel("事件类型").selectOption("加入");
+    await expect(output).toContainText("Diver joined the server");
+    await click("全部");
+    await click("继续");
+    await checkFilterWidths(page, "console");
+    await page.setViewportSize(desktop);
+    const command = "say password=demo-only-42";
+    const receipt = "模拟回执 · " + command;
+    await input.fill(command);
+    await input.press("Enter");
+    await expect(page.locator(".output")).toContainText(receipt);
+    expect(await post("logs", { Value: "demo-only-42" })).toContainEqual(
+      expect.objectContaining({ Src: "终端", Msg: receipt }),
+    );
     await post("send", { Value: "crash" });
     await expect
       .poll(async () => await page.locator(".output").innerText(), {
@@ -147,10 +192,30 @@ test("isolated demo lifecycle", async ({ page, request }) => {
       }),
     ).toBe(true);
     await nav("服务器设置");
-    await expect(page.locator(".groups button")).toHaveCount(11);
-    await page.getByText("战役设置", { exact: false }).first().click();
     if (await page.locator(".toast").count())
       await page.locator(".toast").click();
+    const groups = page.locator(".groups button");
+    await expect(groups).toHaveCount(11);
+    for (const width of [320, 360]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(
+        await groups.evaluateAll((buttons) =>
+          buttons
+            .filter((b) => b.scrollWidth > b.clientWidth + 1)
+            .map((b) => b.textContent),
+        ),
+        `${width}px 分类文字溢出`,
+      ).toEqual([]);
+    }
+    await page.screenshot({
+      path: ".tools/settings-mobile.png",
+      animations: "disabled",
+    });
+    for (const button of await groups.all())
+      await button.click({ trial: true });
+    await groups.filter({ hasText: "战役设置" }).click();
+    await expect(page.getByLabel("战役预设名")).toBeVisible();
+    await page.setViewportSize(desktop);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(300);
     await page.screenshot({ path: ".tools/settings.png" });
@@ -234,6 +299,20 @@ test("isolated demo lifecycle", async ({ page, request }) => {
       await page.locator(".mobile").click();
       await nav(n);
       await page.waitForTimeout(250);
+      if (n === "日志中心") {
+        await expect(page.locator(".players")).toContainText("Diver");
+        await expect(page.locator(".records")).toHaveCount(0);
+        await click("历史日志");
+        await page.getByPlaceholder("搜索记录").fill("demo-only-42");
+        await click("查询");
+        await expect(
+          page.locator(".records .line:not(:has-text('demo-only-42'))"),
+        ).toHaveCount(0);
+        await expect(page.locator(".records")).toContainText(receipt);
+        await checkLogDates(page, home);
+        await click("统计与报告");
+        await checkLogReport(page);
+      }
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
         n,
@@ -247,3 +326,169 @@ test("isolated demo lifecycle", async ({ page, request }) => {
     child.kill();
   }
 });
+
+async function checkFilterWidths(page: Page, area: string) {
+  await page.mouse.move(0, 0);
+  for (const width of [400, 320, 360]) {
+    await page.setViewportSize({ width, height: 840 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+    expect(
+      await page
+        .locator(".log-kinds button")
+        .evaluateAll((buttons) =>
+          buttons
+            .filter((b) => b.scrollWidth > b.clientWidth + 1)
+            .map((b) => b.textContent),
+        ),
+    ).toEqual([]);
+    if (width === 400)
+      await page.screenshot({
+        path: ".tools/" + area + "-mobile.png",
+        fullPage: true,
+        animations: "disabled",
+      });
+  }
+}
+
+async function checkLogDates(page: Page, home: string) {
+  const db = new DatabaseSync(path.join(home, "demo", "data", "panel.db"));
+  try {
+    db.exec("PRAGMA busy_timeout=3000");
+    const insert = db.prepare(
+      "INSERT INTO events(t,src,kind,msg) VALUES(?,'游戏',?,?)",
+    );
+    const sample = (day: number, hour: number, kind: string, message: string) =>
+      insert.run(
+        new Date(2024, 1, day, hour, 10, 15).getTime() / 1000,
+        kind,
+        message,
+      );
+    sample(28, 22, "信息", "服务器已保存战役进度");
+    sample(29, 12, "开局", "回合开始");
+    sample(29, 13, "加入", "潜水员已加入服务器");
+    sample(29, 14, "警告", "服务器延迟较高");
+    sample(29, 15, "错误", "模组加载错误");
+    insert.run(new Date(2024, 2, 1, 10).getTime() / 1000, "局末", "回合结束");
+    db.exec(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<201)
+      INSERT INTO events(t,src,kind,msg) SELECT 1688169600,'游戏','信息','早期日志 ' || n FROM seq`);
+  } finally {
+    db.close();
+  }
+  const year = page.getByLabel("年份", { exact: true });
+  const month = page.getByLabel("月份", { exact: true });
+  const day = page.getByLabel("日期", { exact: true });
+  const rows = page.locator(".records .line");
+  await page.getByRole("button", { name: "重置", exact: true }).click();
+  await expect(month).toBeDisabled();
+  await year.selectOption("2024");
+  await expect(rows).toHaveCount(6);
+  await month.selectOption("2024-02");
+  await expect(rows).toHaveCount(5);
+  await expect(page.locator(".records summary")).toHaveCount(2);
+  await checkFilterWidths(page, "history");
+  const choose = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await choose("信息");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("服务器已保存战役进度");
+  await choose("全部");
+  await day.selectOption("2024-02-29");
+  await expect(rows).toHaveCount(4);
+  await expect(rows.first()).toContainText("15:10:15");
+  await choose("错误");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("模组加载错误");
+  await page.getByPlaceholder("搜索记录").fill("延迟");
+  await choose("查询");
+  await expect(page.getByText("未找到匹配记录")).toBeVisible();
+  await choose("警告");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("服务器延迟较高");
+  await page.getByPlaceholder("搜索记录").clear();
+  await page.getByLabel("事件类型").selectOption("加入");
+  await expect(rows.first()).toContainText("潜水员已加入服务器");
+  await choose("全部");
+  await year.selectOption("2023");
+  await expect(month).toHaveValue("");
+  await expect(day).toBeDisabled();
+  await expect(rows).toHaveCount(200);
+  await page.getByRole("button", { name: "加载更早记录" }).click();
+  await expect(rows).toHaveCount(201);
+  await expect(rows.last()).toContainText("早期日志 1");
+}
+
+async function checkLogReport(page: Page) {
+  const start = Date.parse("2026-12-17T14:25:27+08:00") / 1000;
+  const rounds = Array.from({ length: 12 }, (_, i) => ({
+    id: 12 - i,
+    start: i < 2 ? start : start - i * 3600,
+    end: i === 2 ? undefined : i < 2 ? start : start - i * 3600 + 2172,
+    joins: i,
+    death: i % 3,
+    errors: i === 3 ? 12 : 0,
+    peak: i + 1,
+    notes: ["局内事件 " + (12 - i)],
+  }));
+  await page.route("**/api/action", (route) => {
+    if (route.request().postDataJSON().Op !== "report") return route.continue();
+    return route.fulfill({
+      json: {
+        counts: {
+          信息: 5821,
+          加入: 67,
+          局末: 19,
+          开局: 28,
+          死亡: 7,
+          离开: 55,
+          警告: 173,
+          错误: 6373,
+        },
+        players: {
+          海盐: 11,
+          北冥: 18,
+          "Abyss-Diver-0123456789": 4,
+          欧罗巴观测站的见习潜水员: 5,
+          Echo: 15,
+          深海: 2,
+        },
+        rounds,
+        causes: { 缺氧: 3 },
+        faults: { ["Error-" + "x".repeat(100)]: 7 },
+        ai: ["12-17 12:00 · 日报\n测试日报内容"],
+      },
+    });
+  });
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await expect(page.locator(".players li")).toHaveCount(5);
+  await expect(page.locator(".players li").first()).toContainText("北冥");
+  await expect(page.locator(".counts dd")).toHaveCount(8);
+  await expect(page.locator(".rounds details")).toHaveCount(5);
+  await page.mouse.move(0, 0);
+  for (const width of [1280, 400, 320, 360]) {
+    await page.setViewportSize({ width, height: 840 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+    if (width === 400 || width === 1280)
+      await page.screenshot({
+        path: ".tools/report-" + width + ".png",
+        fullPage: true,
+        animations: "disabled",
+      });
+  }
+  await page.getByRole("button", { name: "全部 6 人" }).click();
+  await expect(page.locator(".players li")).toHaveCount(6);
+  await page.locator(".rounds summary").first().click();
+  await expect(page.getByText("局内事件 12")).toBeVisible();
+  await page.getByRole("button", { name: "下一页局次" }).click();
+  await expect(page.locator(".pager")).toContainText("2 / 3");
+  await expect(page.locator(".rounds details[open]")).toHaveCount(0);
+  await page.getByText("死因与错误汇总").click();
+  await expect(page.locator(".breakdown").first()).toContainText("缺氧");
+  await page.getByText("AI 报告", { exact: true }).click();
+  await page.getByText("12-17 12:00 · 日报", { exact: true }).click();
+  await expect(page.locator(".more pre")).toBeVisible();
+  await page.unroute("**/api/action");
+}

@@ -663,7 +663,35 @@ header button.account svg {
   padding: 10px 20px;
   border-bottom: 1px solid var(--edge);
 }
-.console .bar button,
+.console .console-filters {
+  display: grid;
+  grid-template-columns: auto minmax(320px, 480px) minmax(120px, 1fr) auto;
+}
+.console-filters input {
+  width: 100%;
+}
+@media (max-width: 1050px) {
+  .console .console-filters {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .console-filters .log-kinds {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+@media (max-width: 660px) {
+  .console .console-filters {
+    grid-template-columns: 1fr auto;
+  }
+  .console-filters input {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+  .console .tall {
+    height: calc(100dvh - 316px);
+  }
+}
+.console .bar > button,
 .line button {
   padding: 6px 10px;
   font-size: 13px;
@@ -692,6 +720,7 @@ header button.account svg {
 .output > div {
   display: grid;
   grid-template-columns: 78px 52px minmax(0, 1fr);
+  font-size: inherit;
   overflow-wrap: anywhere;
   animation: linein 0.22s;
 }
@@ -1112,7 +1141,7 @@ summary::marker {
     font-size: 12px;
   }
   .output > div {
-    grid-template-columns: 60px 34px 1fr;
+    grid-template-columns: 60px 44px minmax(0, 1fr);
   }
   .bar input {
     width: 100%;

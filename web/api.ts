@@ -16,6 +16,37 @@ export async function request(path: string, data?: any) {
 }
 export const api = (op: string, data: any = {}) =>
   request("action", { Op: op, ...data });
+export type LogFilter = { Period: string; Name: string; Value: string };
+export type LogPage = {
+  dates: string[];
+  more: boolean;
+  items: {
+    ID: number;
+    Day: string;
+    Clock: string;
+    Src: string;
+    Kind: string;
+    Msg: string;
+    ANSI?: string;
+  }[];
+};
+export type Report = {
+  counts: Record<string, number>;
+  players: Record<string, number>;
+  causes: Record<string, number>;
+  faults: Record<string, number>;
+  ai: string[] | null;
+  rounds: {
+    id: number;
+    start: number;
+    end?: number;
+    joins: number;
+    death: number;
+    errors: number;
+    peak: number;
+    notes: string[];
+  }[];
+};
 export const time = (t: number) =>
   new Date(t * 1000).toLocaleString("zh-CN", { hour12: false });
 export const duration = (t = 0) =>

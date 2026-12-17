@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/shirou/gopsutil/v4/process"
@@ -11,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -263,12 +266,16 @@ func stop(restart, force bool) error {
 	return command("exit")
 }
 
+const redactedLine = "[已过滤敏感行]"
+
+type privateLine struct{ Msg, ANSI string }
+
 var secretRE = regexp.MustCompile("(?i)(password|passwd|pwd|token|secret|authorization|bearer|api[-_ ]?key|密码|密钥|oc_sk_|sk-[a-z0-9]{8})")
 var joinRE = regexp.MustCompile("(?i)^(.{1,80}?)(已加入服务器|已离开服务器| joined the server| has joined the server| left the server| has left the server| disconnected from the server)")
 
 func redact(s string) string {
 	if secretRE.MatchString(s) || a.game.secret != "" && strings.Contains(s, a.game.secret) {
-		return "[已过滤敏感行]"
+		return redactedLine
 	}
 	return s
 }
@@ -311,10 +318,6 @@ func event(src, s string) {
 	if src == "终端" && (s == "Redirected input is detected but is not supported by this application. Input will be ignored." || s == "Output redirection detected; colored text and command input will be disabled.") {
 		a.game.inputFailed = true
 	}
-	if clean := redact(s); clean != s {
-		s = clean
-		ansi = ""
-	}
 	if s == "" {
 		return
 	}
@@ -345,7 +348,18 @@ func event(src, s string) {
 			delete(a.game.players, m[1])
 		}
 	}
-	_, e := a.db.Exec("INSERT INTO events(t,src,kind,msg,ansi) VALUES(?,?,?,?,?)", now, src, kind, s, ansi)
+	// Keep both text representations out of the plaintext log columns.
+	var sealed string
+	if clean := redact(s); clean != s {
+		raw, _ := json.Marshal(privateLine{Msg: s, ANSI: ansi})
+		var err error
+		sealed, err = protect(string(raw), false)
+		if err != nil {
+			fmt.Println("日志加密失败，仅保存占位符", err)
+		}
+		s, ansi = clean, ""
+	}
+	_, e := a.db.Exec("INSERT INTO events(t,src,kind,msg,ansi,sealed) VALUES(?,?,?,?,?,?)", now, src, kind, s, ansi, sealed)
 	if e != nil {
 		fmt.Println("日志保存失败", e)
 	}
@@ -410,26 +424,113 @@ type Entry struct {
 }
 
 func history(after int64, search, kind string, n int) []Entry {
-	q := "SELECT id,t,src,kind,msg,ansi FROM events WHERE id>? AND instr(lower(msg),lower(?))>0 AND (?='' OR kind=?) ORDER BY id DESC LIMIT ?"
-	rows, e := a.db.Query(q, after, search, kind, kind, n)
+	out, _ := readEntries("id>?", []any{after}, "id DESC", search, kind, n)
+	slices.Reverse(out)
+	return out
+}
+
+func readEntries(where string, args []any, order, search, kind string, n int) ([]Entry, error) {
+	// Apply the limit after matching decrypted rows so unrelated private
+	// entries cannot crowd out older search results.
+	q := `SELECT id,t,src,kind,msg,ansi,sealed FROM events
+		WHERE ` + where + ` AND (?='' OR kind=?)
+		AND (?='' OR sealed<>'' OR instr(lower(msg),lower(?))>0)
+		ORDER BY ` + order
+	rows, e := a.db.Query(q, append(args, kind, kind, search, search)...)
 	out := []Entry{}
 	if e != nil {
-		return out
+		return out, e
 	}
 	defer rows.Close()
-	for rows.Next() {
+	search = strings.ToLower(search)
+	for len(out) < n && rows.Next() {
 		var x Entry
-		rows.Scan(&x.ID, &x.T, &x.Src, &x.Kind, &x.Msg, &x.ANSI)
-		// Older databases may still contain the original non-UTF-8 bytes.
-		if !utf8.ValidString(x.Msg) {
-			x.Msg = redact(logText(x.Msg))
+		var sealed string
+		if err := rows.Scan(&x.ID, &x.T, &x.Src, &x.Kind, &x.Msg, &x.ANSI, &sealed); err != nil {
+			return out, err
+		}
+		if sealed != "" {
+			var line privateLine
+			if raw, err := protect(sealed, true); err == nil && json.Unmarshal([]byte(raw), &line) == nil {
+				x.Msg, x.ANSI = line.Msg, line.ANSI
+			}
+			if search != "" && !strings.Contains(strings.ToLower(x.Msg), search) {
+				continue
+			}
+		} else if !utf8.ValidString(x.Msg) {
+			// Older databases may still contain the original non-UTF-8 bytes.
+			x.Msg = logText(x.Msg)
 		}
 		out = append(out, x)
 	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
+	return out, rows.Err()
+}
+
+// Jump between occupied days via the time index, without reading message bodies.
+func logDays() ([]string, error) {
+	days := []string{}
+	before := int64(1<<63 - 1)
+	for {
+		var t int64
+		err := a.db.QueryRow("SELECT t FROM events WHERE t<? ORDER BY t DESC LIMIT 1", before).Scan(&t)
+		if err == sql.ErrNoRows {
+			return days, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		date := time.Unix(t, 0)
+		days = append(days, date.Format(time.DateOnly))
+		before = time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.Local).Unix()
 	}
-	return out
+}
+
+const logPageSize = 200
+
+type datedEntry struct {
+	Entry
+	Day, Clock string
+}
+
+func logPage(q Request) (J, error) {
+	where := "1"
+	var args []any
+	if q.Period != "" {
+		layout := map[int]string{4: "2006", 7: "2006-01", 10: time.DateOnly}[len(q.Period)]
+		start, err := time.ParseInLocation(layout, q.Period, time.Local)
+		if err != nil || layout == "" {
+			return nil, errInvalid
+		}
+		var end time.Time
+		switch layout {
+		case "2006":
+			end = start.AddDate(1, 0, 0)
+		case "2006-01":
+			end = start.AddDate(0, 1, 0)
+		default:
+			end = start.AddDate(0, 0, 1)
+		}
+		where = "t>=? AND t<?"
+		args = append(args, start.Unix(), end.Unix())
+	}
+	if q.Before > 0 {
+		where += " AND (t,id)<(SELECT t,id FROM events WHERE id=?)"
+		args = append(args, q.Before)
+	}
+	entries, err := readEntries(where, args, "t DESC,id DESC", q.Value, q.Name, logPageSize+1)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]datedEntry, min(len(entries), logPageSize))
+	for i := range items {
+		t := time.Unix(entries[i].T, 0)
+		items[i] = datedEntry{entries[i], t.Format(time.DateOnly), t.Format(time.TimeOnly)}
+	}
+	page := J{"items": items, "more": len(entries) > logPageSize}
+	if q.Before == 0 {
+		page["dates"], err = logDays()
+	}
+	return page, err
 }
 func snapshot(last int64) J {
 	g := &a.game

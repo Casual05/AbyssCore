@@ -55,6 +55,8 @@ type Login struct {
 }
 type Request struct {
 	Op, Password, Old, Value, Name, Hash, IP string
+	Period                                   string
+	Before                                   int64
 	Public, Plain                            bool
 	Port                                     int
 	Config                                   Config
@@ -123,13 +125,15 @@ func initDB() error {
 	if e != nil {
 		return e
 	}
-	var hasANSI int
-	if e = db.QueryRow("SELECT count(*) FROM pragma_table_info('events') WHERE name='ansi'").Scan(&hasANSI); e != nil {
-		return e
-	}
-	if hasANSI == 0 {
-		if _, e = db.Exec("ALTER TABLE events ADD COLUMN ansi TEXT NOT NULL DEFAULT ''"); e != nil {
+	for _, column := range []string{"ansi", "sealed"} {
+		var exists bool
+		if e = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('events') WHERE name=?)", column).Scan(&exists); e != nil {
 			return e
+		}
+		if !exists {
+			if _, e = db.Exec("ALTER TABLE events ADD COLUMN " + column + " TEXT NOT NULL DEFAULT ''"); e != nil {
+				return e
+			}
 		}
 	}
 	a.c = Config{Recovery: true, Days: 30, Limit: 5, DailyAt: "22:00"}
