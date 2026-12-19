@@ -1,64 +1,143 @@
-<img src="docs/abyss.png" width="84" alt="Abyss Core" />
+<p align="center">
+  <img src="docs/abyss.png" width="76" alt="Abyss Core 标志">
+</p>
 
-# 深渊中枢 · Abyss Core
+<h1 align="center">深渊中枢 · Abyss Core</h1>
 
-面向 Windows 的《潜渊症》（Barotrauma）独立服务器管理面板。一个 EXE 管理一台游戏服，支持中文桌面和手机网页，无需额外安装游戏服务端插件。
+<p align="center">
+  <strong>《潜渊症》Barotrauma 的中文独立服务器管理面板</strong><br>
+  在 Windows 上运行一个 EXE，用电脑或手机浏览器管理一台游戏服。
+</p>
 
-![模拟环境下的服务器总览和实时控制台](docs/dashboard.png)
+<p align="center">
+  <a href="https://github.com/Casual05/AbyssCore/releases/latest"><strong>下载 Windows x64 版</strong></a>
+  · <a href="部署说明.md">部署与升级</a>
+  · <a href="CHANGELOG.md">更新记录</a>
+  · <a href="https://github.com/Casual05/AbyssCore/issues">反馈问题</a>
+</p>
+
+![深色主题的服务器总览，显示开停服操作、CPU、内存、在线观测和最近三分钟的 TPS 曲线](docs/dashboard.png)
+
+开服前，检查哪些模组有更新，核对加载顺序。航行中，在实时控制台查询玩家，遇到卡顿可以直接下载低 TPS 前后的日志。停服后，备份战役存档，回看这一局的船员记录。
 
 ## 快速开始
 
-1. 将 Windows x64 压缩包（`AbyssCore-1.2.0-win-x64.zip`）解压到可写的独立目录。游戏独立服和 SteamCMD 需另行准备。
-2. 想先体验界面，可以双击 `模拟体验.cmd`。模拟环境使用独立数据，默认地址为 <https://127.0.0.1:8844>。
-3. 正式使用时双击 `AbyssCore.exe`，在服务器本机打开 <https://127.0.0.1:8843>，核对启动窗口中的证书指纹，设置至少 12 位的管理员密码。
-4. 备份原有游戏配置和存档，停止原来的独立服。在「面板设置 → 路径」指定包含 `DedicatedServer.exe` 的目录，检查自动识别的路径后保存。
-5. 回到总览开服，在控制台发送 `clientlist`，查看游戏回执。
+从 [Releases](https://github.com/Casual05/AbyssCore/releases/latest) 选择文件名以 `-win-x64.zip` 结尾的运行包，解压到独立、可写的目录。网页已内置，无需安装 Go、Node.js 或浏览器扩展。
 
-默认仅允许本机访问。公网监听、证书、更新和备份步骤见[部署说明](部署说明.md)。**从 1.1.0 之前的版本升级，首次启动会按默认 50 MB 滚动清理旧面板日志。** 从早期版本升级时先停服、退出面板，备份并保留 `data`，替换 EXE 后重新启动。
+| 使用方式 | 先体验面板 | 接入自己的服务器 |
+| --- | --- | --- |
+| 启动文件 | `模拟体验.cmd` | `AbyssCore.exe` |
+| 本机地址 | <https://127.0.0.1:8844> | <https://127.0.0.1:8843> |
+| 准备工作 | 无需游戏，使用单独的模拟数据 | 准备好 Windows x64 游戏独立服，先停服并备份 |
 
-## BarotraumaEP
+首次访问时，核对启动窗口中的证书指纹，设置至少 12 位的管理员密码。**默认只允许本机访问。** 在其他设备上管理服务器前，请先按[部署说明](部署说明.md)配置 HTTPS 和访问范围。
 
-在「面板设置 → 路径」保存游戏根目录，停服后点击「一键安装 EP」。可先用「检查 EP 版本」核对适用版本与文件差异。面板从[项目 Release](https://github.com/NotAlwaysTrue/BarotraumaEP/releases/tag/Release)获取 Windows Server x64 标准补丁，校验通过后备份并覆盖，支持恢复上一次安装前的文件。详见[部署说明](部署说明.md)。
+1. 在 **面板设置 → 路径** 选择包含 `DedicatedServer.exe` 的服务端根目录并保存。要通过 Steam 下载模组或更新独立服，再填入 SteamCMD 路径。
+2. 回到 **总览** 点击 **开服**，查看启动日志。
+3. 在 **实时控制台** 输入 `cli`，按 <kbd>Tab</kbd> 补全为 `clientlist`，按 <kbd>Enter</kbd> 发送。看到游戏回执，就能确认命令通道可用。
 
-## 功能
+> 已有旧版面板？先停服并退出面板，备份游戏目录和 `data`，再替换 EXE，保留原有 `data`。从 v1.1.0 之前的版本升级时，首次启动会按默认 50 MB 上限清理旧面板日志。
 
-| 页面 | 可以做什么 |
-| --- | --- |
-| 总览与控制台 | 开服、停服、重启，查看资源用量、TPS 曲线和彩色日志，使用 Tab 补全命令 |
-| 服务器设置 | 编辑服务器配置，查看修改并保存 |
-| 玩家管理 | 查询已保存权限，按昵称或编号授予、撤销权限，踢出或封禁玩家 |
-| 模组管理 | 导入创意工坊合集，自动查新、按需更新和确认删除模组，调整启用状态和加载顺序 |
-| 战役与存档 | 管理存档、备份和恢复 |
-| 日志与任务 | 按日期、信息、警告、错误或游戏事件筛选日志，滚动下载日志，查看全船日记和错误报告，配置定时任务和异常恢复 |
+## 日常管理
 
-**登录后，控制台和历史日志会显示原文，可能包含房间密码、令牌和玩家信息。** 分享日志或截图前请检查内容。面板会加密保存识别出的敏感行，AI 分析跳过这些行。可选的 OpenCode Go 分析需要自行配置，启用后部分游戏日志会发送给服务商，可能包含玩家信息和聊天内容。
+### 配置服务器，更新模组
 
-在线名单来自进出日志，可能不完整。命令补全使用内置列表，模组自定义命令可以手动输入。
+按中文名称或 XML 字段搜索设置。端口直接输入数字，时间和倍率标明单位与范围。保存前点 **仅看改动**，可以逐项撤回。运行中可先编辑，停服后再保存。
+
+进入 **模组管理**，面板会查询 Steam 创意工坊，停留期间每 30 分钟复查。检查本身不会下载模组。确认更新时，面板跳过已是最新的项目，优先复用缓存，并按模组数量显示进度。缺少安装记录的旧包可单独核验。
+
+支持导入工坊合集、拖动排序、导出预设与 ZIP 整合包。未启用的模组经确认后移到隔离目录，误删时可移回。
+
+<details>
+<summary>查看服务器参数、模组版本与更新进度</summary>
+
+![仅看改动，核对两个端口、人数、延迟补偿和断线角色保留时间](docs/screenshots/server-settings.png)
+
+![本地模组的版本状态、加载顺序、批量更新进度和跳过数量](docs/screenshots/workshop.png)
+
+</details>
+
+### 发命令，管理玩家
+
+控制台保留彩色回执，可按事件、级别或关键词筛选。按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 快速跳转页面。Tab 补全基于内置常用命令表，模组的自定义命令可以直接手动输入。玩家管理从 `Data/clientpermissions.xml` 读取已保存的权限和命令。权限选择默认留空，踢出和封禁单独操作。
+
+在线人数由进出日志统计，可能有遗漏。操作前可用 `clientlist` 核对当前编号，尤其要注意同名玩家和纯数字昵称。
+
+<details>
+<summary>查看实时控制台、命令补全与已保存权限</summary>
+
+![彩色控制台与 clientlist 命令补全提示](docs/screenshots/console.png)
+
+![玩家管理中独立的踢出、封禁按钮与保存的权限和命令](docs/screenshots/players.png)
+
+</details>
+
+### 排查卡顿，回看每一局
+
+支持本机性能接口的服务端可显示最近 3 分钟的 TPS 曲线。局内未暂停且低于 55 TPS 时，面板会记录资源用量和在线人数。到 **日志中心 → 低 TPS 前后 30 秒** 就能导出相关记录。没有兼容接口时，面板仍会识别游戏的低速警告。
+
+日志默认保留 **50 MB、最多 30 天**，可调整容量并下载原文。配置可选的 OpenCode Go 分析后，**全船日记** 按时间整理船员行动、伤亡和任务结果，**错误报告** 汇总异常并列出排查步骤。
+
+<details>
+<summary>查看日志下载、全船日记、错误报告和局次统计</summary>
+
+![日志中心并排展示示例日记和错误诊断，下方是玩家加入排行与最近局次](docs/screenshots/logs.png)
+
+</details>
+
+### 备份战役，安排维护
+
+停服后，在 **战役与存档** 备份和恢复多人存档。在 **定时任务** 安排公告、重启和备份。定时备份会跳过仍在运行的服务器，请留出停服时间。异常退出后的自动恢复可在 **面板设置 → 运行策略** 中配置。
+
+### 可选安装 BarotraumaEP
+
+**面板设置 → 路径** 可检查 [BarotraumaEP](https://github.com/NotAlwaysTrue/BarotraumaEP/releases/tag/Release) 的 Windows Server x64 标准补丁。停服后点击 **一键安装 EP**，面板会核对 GitHub SHA-256、补丁平台和游戏版本。版本不匹配或无法确认时会停止安装。
+
+安装只替换有差异的文件，保留原启动器和 .NET 运行时。可通过 **恢复 EP 备份** 撤销上次安装。SteamCMD 校验游戏后可能覆盖补丁，请重新检查版本。
+
+<details>
+<summary>查看 EP 版本匹配与文件差异检查</summary>
+
+![隔离测试中，本地服务端与 EP 所需版本均为 1.15.40.0，显示发布包 SHA-256 摘要与将新增或替换的 14 个文件](docs/screenshots/ep-check.png)
+
+</details>
+
+## 手机浏览器
+
+支持浅色、深色和跟随系统。点击截图可查看原图。
+
+<p align="center">
+  <a href="docs/screenshots/mobile-overview.png"><img width="31%" src="docs/screenshots/mobile-overview.png" alt="手机总览和 TPS 曲线"></a>
+  <a href="docs/screenshots/mobile-console.png"><img width="31%" src="docs/screenshots/mobile-console.png" alt="手机控制台筛选加入事件和补全命令"></a>
+  <a href="docs/screenshots/mobile-mods.png"><img width="31%" src="docs/screenshots/mobile-mods.png" alt="手机搜索本地模组并查看可用更新"></a>
+</p>
+
+截图来自 v1.2.0 隔离测试。船员、模组、工坊状态、性能曲线和报告为演示数据。EP 截图使用真实发布包与测试目录，显示检查当时的摘要和文件差异，仅代表该次检查。
+
+## 隐私与反馈
+
+登录后可以查看和下载日志原文，其中可能含密码、令牌、账号和聊天内容。启用 AI 分析后，选中的日志片段会发送给服务商。面板会跳过识别出的敏感行，仍请避免在游戏里传递秘密。
+
+[提交问题](https://github.com/Casual05/AbyssCore/issues)时，请附面板版本、游戏版本、复现步骤和已脱敏的日志片段。请勿上传运行目录、数据库、证书私钥或 API 密钥。
 
 ## 从源码构建
 
-在 Windows x64 上使用 PowerShell。开发环境使用 Go 1.27.5、Node.js 24 和 npm。构建脚本会先生成前端资源，再运行 Go 测试并将网页嵌入 EXE。
+在 Windows x64 上准备 Go 1.27.5、Node.js 24 和 npm。在仓库根目录打开 PowerShell。
 
 ```powershell
 npm.cmd ci
 .\build.ps1
 ```
 
-图标源文件为 `web/abyss.svg`。修改图标后使用 Chrome 和 `node scripts/icon.mjs` 重新生成 ICO 和 PNG，再运行构建脚本。
-
-构建结果位于 `release/AbyssCore.exe`。运行浏览器测试前请安装 Chrome，确认本机 8843 和 8844 端口空闲。测试会启动使用独立目录的面板进程。
+构建脚本会编译前端、运行 Go 测试，并生成 `release/AbyssCore.exe`。浏览器测试需要 Chrome 和空闲的本机端口 8843、8844。
 
 ```powershell
-npm.cmd test
+npm.cmd test -- --workers=1
 .\package.ps1
 ```
 
-打包结果位于 `release/v1.2.0/`。发布时将 Windows 压缩包和校验文件附到 Release。源码包解压后可作为独立仓库使用。版本变化见[更新记录](CHANGELOG.md)。
+运行包、源码包与校验文件位于 `release/v<版本号>/`。修改 `web/abyss.svg` 后，先用 `node scripts/icon.mjs` 重新生成图标（需要 Chrome），再构建。
 
-请勿上传运行数据、服务端目录、真实配置、证书私钥或 API 密钥。反馈问题时请先遮盖日志中的敏感信息。
+---
 
-## 许可证
-
-[MIT](LICENSE)
-
-本项目为非官方社区工具，与游戏开发商无隶属关系。
+[MIT 许可证](LICENSE) · 非官方社区项目，与《潜渊症》开发商无隶属关系。

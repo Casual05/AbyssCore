@@ -17,6 +17,9 @@ Compress-Archive -LiteralPath $exe,'release/SHA256.txt','部署说明.md','模�
 $files = @(
  'scripts/icon.mjs','web/AbyssCore.ico','web/abyss.svg','web/touch.png','docs/abyss.png',
  '.gitignore','LICENSE','README.md','CHANGELOG.md','docs/dashboard.png','部署说明.md','模拟体验.cmd',
+ 'docs/screenshots/server-settings.png','docs/screenshots/players.png','docs/screenshots/console.png',
+ 'docs/screenshots/workshop.png','docs/screenshots/logs.png','docs/screenshots/ep-check.png',
+ 'docs/screenshots/mobile-overview.png','docs/screenshots/mobile-console.png','docs/screenshots/mobile-mods.png',
  'build.ps1','package.ps1','go.mod','go.sum','package.json','package-lock.json',
  'tsconfig.json','vite.config.ts','index.html','demo.xml',
  'ep.go','ep_release.go','ep_install.go','ep_test.go','web/EPInstaller.vue','settings.go','permissions.go','logs.go','mods.go','performance.go','features_test.go','app_test.go','console_encoding.go','console_encoding_test.go','files.go','game.go',
