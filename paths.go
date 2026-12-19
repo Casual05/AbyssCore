@@ -123,6 +123,8 @@ func applyPaths(p Paths) error {
 		return e
 	}
 	a.c = c
+	a.ep = epStatus{}
+	a.progress = nil
 	return save("draftPaths", nil)
 }
 func activatePaths() error {

@@ -15,17 +15,32 @@ import (
 
 func fixture(t *testing.T) {
 	t.Helper()
-	t.Chdir(t.TempDir())
+	home := t.TempDir()
+	t.Chdir(home)
 	a.demo = true
 	a.login = Login{}
 	a.game = Game{}
 	a.busy = ""
+	a.ep = epStatus{}
 	clear(a.sessions)
 	clear(a.tries)
 	if e := initDB(); e != nil {
 		t.Fatal(e)
 	}
-	t.Cleanup(func() { a.db.Close() })
+	t.Cleanup(func() {
+		if e := a.db.Close(); e != nil {
+			t.Error(e)
+		}
+		// Windows may defer removal of SQLite WAL files after Close.
+		data := filepath.Join(home, "data")
+		for tries := 0; tries < 10; tries++ {
+			if err := os.RemoveAll(data); err == nil {
+				return
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		// testing.TempDir still owns the parent and reports any remaining error.
+	})
 	demoFiles()
 }
 func TestEvents(t *testing.T) {

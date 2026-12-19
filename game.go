@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/shirou/gopsutil/v4/process"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,10 +18,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 )
 
 type Game struct {
+	liveOriginal  map[int64]privateLine
+	perf          Performance
 	pty           bool
 	style         string
 	cmd           *exec.Cmd
@@ -51,14 +53,14 @@ func fake() {
 	fmt.Println("Diver joined the server")
 	s := bufio.NewScanner(os.Stdin)
 	for s.Scan() {
-		switch s.Text() {
+		switch strings.TrimSpace(s.Text()) {
 		case "exit":
 			fmt.Println("Round ended.")
 			return
 		case "crash":
 			os.Exit(2)
 		case "clientlist":
-			fmt.Println("1 : Diver")
+			fmt.Println("***************\n1 : Diver\n***************")
 		default:
 			fmt.Println("模拟回执 · " + s.Text())
 		}
@@ -90,6 +92,11 @@ func start() error {
 	}
 	if e := activatePaths(); e != nil {
 		return e
+	}
+	if !a.demo {
+		if e := epGuard(a.c.Root); e != nil {
+			return e
+		}
 	}
 	var cmd *exec.Cmd
 	if a.demo {
@@ -145,6 +152,10 @@ func start() error {
 	g.proc, _ = process.NewProcess(int32(cmd.Process.Pid))
 	g.in = in
 	g.started = time.Now()
+	g.perf = Performance{Threshold: lowTPS, Status: "等待性能采样"}
+	if a.demo {
+		g.perf.Status = "模拟模式没有游戏性能接口"
+	}
 	g.state = "运行中"
 	g.next = time.Time{}
 	g.stop = false
@@ -326,6 +337,9 @@ func event(src, s string) {
 		kind = classify(s)
 	}
 	now := time.Now().Unix()
+	if src == "性能" || (src == "终端" || src == "游戏") && slowWarning.MatchString(s) {
+		kind = "低 TPS"
+	}
 	if (src == "游戏" || src == "终端") && kind != "信息" {
 		if a.game.recent == nil {
 			a.game.recent = map[string]observation{}
@@ -350,8 +364,9 @@ func event(src, s string) {
 	}
 	// Keep both text representations out of the plaintext log columns.
 	var sealed string
+	original := privateLine{Msg: s, ANSI: ansi}
 	if clean := redact(s); clean != s {
-		raw, _ := json.Marshal(privateLine{Msg: s, ANSI: ansi})
+		raw, _ := json.Marshal(original)
 		var err error
 		sealed, err = protect(string(raw), false)
 		if err != nil {
@@ -359,9 +374,28 @@ func event(src, s string) {
 		}
 		s, ansi = clean, ""
 	}
-	_, e := a.db.Exec("INSERT INTO events(t,src,kind,msg,ansi,sealed) VALUES(?,?,?,?,?,?)", now, src, kind, s, ansi, sealed)
+	res, e := a.db.Exec("INSERT INTO events(t,src,kind,msg,ansi,sealed) VALUES(?,?,?,?,?,?)", now, src, kind, s, ansi, sealed)
 	if e != nil {
 		fmt.Println("日志保存失败", e)
+	} else {
+		// The logged-in live console receives verbatim text, independently of
+		// the DPAPI round trip used by history. Keep only a short fallback.
+		if original.Msg != s && sealed == "" {
+			if a.game.liveOriginal == nil {
+				a.game.liveOriginal = map[int64]privateLine{}
+			}
+			id, _ := res.LastInsertId()
+			for old := range a.game.liveOriginal {
+				if old <= id-32 {
+					delete(a.game.liveOriginal, old)
+				}
+			}
+			a.game.liveOriginal[id] = original
+		}
+		a.logBytes += int64(32 + len(src) + len(kind) + len(s) + len(ansi) + len(sealed))
+		if err := trimLogs(); err != nil {
+			fmt.Println("日志滚动失败", err)
+		}
 	}
 	if kind == "局末" && a.c.RoundAI {
 		go analyze("局末")
@@ -449,17 +483,9 @@ func readEntries(where string, args []any, order, search, kind string, n int) ([
 		if err := rows.Scan(&x.ID, &x.T, &x.Src, &x.Kind, &x.Msg, &x.ANSI, &sealed); err != nil {
 			return out, err
 		}
-		if sealed != "" {
-			var line privateLine
-			if raw, err := protect(sealed, true); err == nil && json.Unmarshal([]byte(raw), &line) == nil {
-				x.Msg, x.ANSI = line.Msg, line.ANSI
-			}
-			if search != "" && !strings.Contains(strings.ToLower(x.Msg), search) {
-				continue
-			}
-		} else if !utf8.ValidString(x.Msg) {
-			// Older databases may still contain the original non-UTF-8 bytes.
-			x.Msg = logText(x.Msg)
+		originalLine(&x, sealed)
+		if sealed != "" && search != "" && !strings.Contains(strings.ToLower(x.Msg), search) {
+			continue
 		}
 		out = append(out, x)
 	}
@@ -543,11 +569,23 @@ func snapshot(last int64) J {
 		pid = g.cmd.Process.Pid
 		up = int(time.Since(g.started).Seconds())
 	}
-	logs := history(last, "", "", 300)
+	var logs []Entry
+	if last == 0 {
+		logs = history(0, "", "", 300)
+	} else {
+		logs, _ = readEntries("id>?", []any{last}, "id ASC", "", "", 300)
+	}
+	for i, l := range logs {
+		if line, ok := g.liveOriginal[l.ID]; ok {
+			logs[i].Msg, logs[i].ANSI = line.Msg, line.ANSI
+		}
+	}
+	perf := g.perf
+	perf.Points = slices.Clone(perf.Points)
 	if len(logs) > 0 {
 		last = logs[len(logs)-1].ID
 	}
-	return J{"state": state, "inputFailed": g.inputFailed, "pid": pid, "up": up, "cpu": g.cpu, "mem": g.mem, "players": g.players, "logs": logs, "last": last, "busy": a.busy, "retry": max(0, int(time.Until(g.next).Seconds()))}
+	return J{"ep": a.ep, "perf": perf, "logBytes": a.logBytes, "progress": a.progress, "state": state, "inputFailed": g.inputFailed, "pid": pid, "up": up, "cpu": g.cpu, "mem": g.mem, "players": maps.Clone(g.players), "logs": logs, "last": last, "busy": a.busy, "retry": max(0, int(time.Until(g.next).Seconds()))}
 }
 func schedule() {
 	a.Lock()
@@ -569,6 +607,7 @@ func schedule() {
 			}
 		}
 		if g.cmd != nil {
+			pollTPS()
 			tail(false)
 		}
 		if !g.next.IsZero() && t.After(g.next) && a.busy == "" {
@@ -581,6 +620,9 @@ func schedule() {
 		if stamp != prev {
 			if prev == "" || stamp[11:] == "00:00" {
 				a.db.Exec("DELETE FROM events WHERE t<?", t.AddDate(0, 0, -a.c.Days).Unix())
+				if e := recountLogs(); e != nil {
+					fmt.Println("日志清理失败", e)
+				}
 				for k, v := range a.sessions {
 					if t.After(v) {
 						delete(a.sessions, k)

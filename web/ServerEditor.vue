@@ -12,7 +12,8 @@ type Meta = {
   title: string;
   group: string;
   type: string;
-  range?: { min: number; max: number; step: number };
+  slider?: boolean;
+  range?: { min: number; max?: number; step: number };
   options?: Record<string, string>;
 };
 const schema: Record<string, Meta> = Object.fromEntries(
@@ -34,23 +35,22 @@ const fields = computed(() =>
       };
       let type = info.type;
       if (key === "password") type = "password";
-      if (/^(true|false)$/i.test(val) && type !== "password") type = "bool";
+      if (/^(true|false)$/i.test(val) && (type === "bool" || !schema[key]))
+        type = "bool";
       else if (type === "bool") type = "text";
-      if (
-        ["number", "float", "percentage"].includes(type) &&
-        !Number.isFinite(Number(val))
-      )
-        type = "text";
       const scale = type === "percentage" ? 100 : 1;
-      const number = Math.round(Number(props.draft[k]) * scale * 1e7) / 1e7;
-      const r = info.range;
-      const range = r
-        ? {
-            min: Math.min(r.min, Number(val) * scale),
-            max: Math.max(r.max, Number(val) * scale),
-            step: r.step,
-          }
-        : null;
+      const number =
+        scale === 1
+          ? Number(props.draft[k])
+          : Math.round(Number(props.draft[k]) * scale * 1e9) / 1e9;
+      const range = info.range;
+      const invalid =
+        !!range &&
+        (props.draft[k] === "" ||
+          !Number.isFinite(number) ||
+          number < range.min ||
+          (range.max != null && number > range.max) ||
+          (type === "number" && !/^\d+$/.test(props.draft[k])));
       const opts = { ...info.options };
       if (type === "select" && !(val in opts)) opts[val] = val || "未指定";
       return {
@@ -60,6 +60,7 @@ const fields = computed(() =>
         scale,
         number,
         range,
+        invalid,
         opts,
         changed: props.draft[k] !== val,
         idx: base.includes(key) ? base.indexOf(key) : 999,
@@ -88,7 +89,9 @@ const shown = computed(() =>
 function numberInput(k: string, e: Event, scale: number) {
   const v = (e.target as HTMLInputElement).value;
   props.draft[k] =
-    v === "" ? "" : String(Math.round((Number(v) / scale) * 1e9) / 1e9);
+    scale === 1 || v === ""
+      ? v
+      : String(Math.round((Number(v) / scale) * 1e9) / 1e9);
 }
 </script>
 <template>
@@ -97,7 +100,9 @@ function numberInput(k: string, e: Event, scale: number) {
       <h3><SlidersHorizontal />服务器参数 · {{ fields.length }} 项</h3>
       <button
         class="primary"
-        :disabled="running || !changes"
+        :disabled="
+          running || !changes || fields.some((f) => f.changed && f.invalid)
+        "
         @click="$emit('save')"
       >
         <Save />保存配置 {{ changes || "" }}
@@ -120,6 +125,13 @@ function numberInput(k: string, e: Event, scale: number) {
       <span>运行中可编辑，停服后保存。<span>保存前自动备份。</span></span>
       <button @click="$emit('stop')">停服并保留编辑</button>
     </div>
+    <p
+      class="bad"
+      v-for="f in fields.filter((f) => f.changed && f.invalid)"
+      :key="f.k"
+    >
+      {{ f.title }} 超出范围或格式不正确
+    </p>
     <div class="split">
       <div class="groups" role="group" aria-label="参数分类">
         <button
@@ -147,6 +159,14 @@ function numberInput(k: string, e: Event, scale: number) {
         >
           <div>
             <strong>{{ f.title }}</strong><small>{{ f.k }}</small>
+            <small v-if="f.range" :class="{ warn: f.invalid }">
+              {{ f.type === "number" ? "整数" : "范围" }} · {{ f.range.min
+              }}{{ f.range.max == null ? " 以上" : " – " + f.range.max
+              }}{{ f.scale === 100 ? "%" : "" }}
+              {{
+                f.invalid && !f.changed ? " · 原值超出范围，未修改则保留" : ""
+              }}
+            </small>
           </div>
           <div class="control">
             <button
@@ -181,7 +201,7 @@ function numberInput(k: string, e: Event, scale: number) {
               v-else-if="['number', 'float', 'percentage'].includes(f.type)"
             >
               <input
-                v-if="f.range"
+                v-if="f.slider && f.range && !f.invalid"
                 type="range"
                 :aria-label="f.title + '滑块'"
                 v-bind="f.range"
@@ -191,7 +211,10 @@ function numberInput(k: string, e: Event, scale: number) {
               <input
                 type="number"
                 :aria-label="f.title"
-                :step="f.range?.step || 'any'"
+                :step="f.type === 'number' ? 1 : 'any'"
+                :min="f.range?.min"
+                :max="f.range?.max"
+                :aria-invalid="f.invalid"
                 :value="draft[f.k] === '' ? '' : f.number"
                 @input="numberInput(f.k, $event, f.scale)"
               /><span v-if="f.scale === 100">%</span>

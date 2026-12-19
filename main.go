@@ -44,7 +44,7 @@ type Config struct {
 	PlainPipe                                                          bool
 	Root, Exe, Steam, Workshop, Mods, Saves, Logs, Model, Announcement string
 	Recovery, AutoGame, AutoPanel, RoundAI, CrashAI, DailyAI           bool
-	Days, Limit                                                        int
+	Days, Limit, LogMB                                                 int
 	BackupAt, RestartAt, AnnounceAt, DailyAt                           string
 }
 type Login struct {
@@ -57,7 +57,7 @@ type Request struct {
 	Op, Password, Old, Value, Name, Hash, IP string
 	Period                                   string
 	Before                                   int64
-	Public, Plain                            bool
+	Public, Plain, VerifyUnknown             bool
 	Port                                     int
 	Config                                   Config
 	Fields                                   map[string]string
@@ -68,13 +68,16 @@ type Attempt struct {
 	Until time.Time
 }
 type App struct {
+	ep epStatus
 	sync.Mutex
 	db                           *sql.DB
+	logBytes                     int64
 	login                        Login
 	c                            Config
 	sessions                     map[string]time.Time
 	tries                        map[string]Attempt
 	game                         Game
+	progress                     *ModProgress
 	busy, fingerprint, addr, url string
 	demo                         bool
 }
@@ -121,7 +124,7 @@ func initDB() error {
 	}
 	db.SetMaxOpenConns(1)
 	a.db = db
-	_, e = db.Exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY,value BLOB); CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT,t INTEGER,src TEXT,kind TEXT,msg TEXT);CREATE INDEX IF NOT EXISTS bytime ON events(t)")
+	_, e = db.Exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY,value BLOB); CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT,t INTEGER,src TEXT,kind TEXT,msg TEXT);CREATE INDEX IF NOT EXISTS bytime ON events(t);CREATE INDEX IF NOT EXISTS low_tps_time ON events(t) WHERE kind='低 TPS'")
 	if e != nil {
 		return e
 	}
@@ -136,11 +139,17 @@ func initDB() error {
 			}
 		}
 	}
-	a.c = Config{Recovery: true, Days: 30, Limit: 5, DailyAt: "22:00"}
+	a.c = Config{Recovery: true, LogMB: 50, Days: 30, Limit: 5, DailyAt: "22:00"}
 	if e = load("login", &a.login); e != nil {
 		return e
 	}
-	return load("config", &a.c)
+	if e = load("config", &a.c); e != nil {
+		return e
+	}
+	if a.c.LogMB < 1 || a.c.LogMB > 1024 {
+		a.c.LogMB = 50
+	}
+	return recountLogs()
 }
 func cert(ip string) error {
 	const f = "data/https.crt"
@@ -266,7 +275,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 			a.Unlock()
 			c.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			e = c.WriteJSON(data)
-			if e == nil {
+			if e == nil && len(data["logs"].([]Entry)) < 300 {
 				time.Sleep(1500 * time.Millisecond)
 			}
 			a.Lock()
@@ -280,6 +289,10 @@ func api(w http.ResponseWriter, r *http.Request) {
 		if e := exportPack(w, r); e != nil {
 			http.Error(w, e.Error(), 400)
 		}
+		return
+	}
+	if r.URL.Path == "/api/logs.txt" && r.Method == "GET" {
+		downloadLogs(w, r)
 		return
 	}
 	if r.URL.Path == "/api/download" {
@@ -306,7 +319,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, e := action(q)
-	if e == nil && mutating[q.Op] {
+	if e == nil && mutating[q.Op] && q.Op != "workshop" && q.Op != "sync" && q.Op != "rollback" {
 		event("操作", q.Op)
 	}
 	reply(w, v, e)

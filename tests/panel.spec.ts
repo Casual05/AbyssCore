@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 test.use({ launchOptions: { channel: "chrome" }, ignoreHTTPSErrors: true });
@@ -506,3 +506,185 @@ async function checkLogReport(page: Page) {
   await expect(page.locator(".more pre")).toBeVisible();
   await page.unroute("**/api/action");
 }
+
+test("admin workflows in isolated demo", async ({ page, request }) => {
+  test.setTimeout(60000);
+  const home = mkdtempSync(path.resolve(".tools/test-"));
+  const root = path.join(home, "demo/data/simulation");
+  const put = (name: string, data: string) => {
+    const file = path.join(root, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, data);
+  };
+  put(
+    "Data/clientpermissions.xml",
+    '<ClientPermissions><Client name="测试船员" accountid="Steam_42" permissions="ManageMap, ServerLog"><command name="help"/></Client></ClientPermissions>',
+  );
+  put(
+    "LocalMods/12345/filelist.xml",
+    '<contentpackage name="声呐增强" modversion="3.1" installtime="100"/>',
+  );
+  const child = spawn(
+    "release/AbyssCore.exe",
+    ["-demo", "-quiet", "-home", home],
+    { windowsHide: true },
+  );
+  const base = "https://127.0.0.1:8844";
+  const nav = (name: string) =>
+    page.locator("nav").getByText(name, { exact: true }).click();
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  try {
+    await expect
+      .poll(async () => {
+        try {
+          return (await request.get(base + "/api/session")).status();
+        } catch {
+          return 0;
+        }
+      })
+      .toBe(200);
+    expect((await request.get(base + "/api/logs.txt")).status()).toBe(401);
+    let checks = 0;
+    await page.route("**/api/action", (route) => {
+      const q = route.request().postDataJSON();
+      if (q.Op !== "check") return route.continue();
+      checks++;
+      expect(q.Order).toEqual(["12345"]);
+      return route.fulfill({
+        json: [
+          {
+            Publishedfileid: "12345",
+            Result: 1,
+            Time_updated: 1780000000,
+            Consumer_app_id: 602960,
+          },
+        ],
+      });
+    });
+    await page.routeWebSocket("**/api/live", (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((raw) => {
+        const d = JSON.parse(raw.toString());
+        d.progress = {
+          Phase: "已完成",
+          Done: 3,
+          Total: 3,
+          Skipped: 1,
+          Updated: 1,
+          Failed: ["示例 · 工坊项目不可用"],
+        };
+        d.perf = {
+          Points: Array.from({ length: 90 }, (_, i) => ({
+            T: i * 2,
+            Value: i === 45 ? 42 : 59 + Math.sin(i),
+          })),
+          Threshold: 55,
+          Status: "",
+        };
+        ws.send(JSON.stringify(d));
+      });
+    });
+    await page.goto(base);
+    for (const i of [0, 1])
+      await page.locator("input").nth(i).fill("sample-local-123");
+    await btn("初始化面板").click();
+    await btn("开服").click();
+    await expect(
+      page.getByRole("img", { name: "最近三分钟游戏 TPS 曲线" }),
+    ).toBeVisible();
+    await nav("玩家管理");
+    await btn("Diver").click();
+    const selector = page.locator("select").first();
+    await expect(selector).toHaveValue("");
+    expect(await selector.locator("option").allTextContents()).not.toContain(
+      "Kick",
+    );
+    await expect(selector.locator("option[value=Ban]")).toHaveCount(0);
+    await expect(btn("授予权限")).toBeDisabled();
+    await expect(btn("踢出")).toBeEnabled();
+    await expect(page.getByText("Steam_42")).toBeVisible();
+    await page.getByText("允许的命令", { exact: false }).click();
+    await expect(page.getByText("help", { exact: false })).toBeVisible();
+    await page.screenshot({ path: ".tools/players-new.png", fullPage: true });
+    await btn("查询玩家列表").click();
+    await expect(page.locator(".output")).toContainText("1 : Diver");
+    await expect(page.locator(".output")).not.toContainText("***************");
+    await nav("总览");
+    await btn("停服").click();
+    await page.locator("dialog .primary").click();
+    await expect(page.getByText("已停止", { exact: true })).toBeVisible();
+    await nav("服务器设置");
+    const search = page.getByPlaceholder("跨分类搜索中文名称或 XML 字段");
+    await search.fill("port");
+    await expect(page.getByLabel("游戏端口", { exact: true })).toHaveAttribute(
+      "type",
+      "number",
+    );
+    await expect(
+      page
+        .locator(".entry")
+        .filter({ hasText: "查询端口" })
+        .locator('[type="range"]'),
+    ).toHaveCount(0);
+    await search.fill("MaxLagCompensation");
+    await expect(page.locator("input[type=range]")).toHaveAttribute(
+      "max",
+      "500",
+    );
+    await page.locator(".entry input[type=number]").fill("501");
+    await expect(page.getByRole("button", { name: /保存配置/ })).toBeDisabled();
+    await page.getByTitle("还原字段").click();
+    await search.fill("KillDisconnectedTime");
+    await expect(page.locator(".entry")).toContainText("(s)");
+    await nav("模组管理");
+    await expect(page.getByText("更新这些模组")).toBeVisible();
+    expect(checks).toBe(1);
+    const row = page.locator(".modrow").filter({ hasText: "声呐增强" });
+    await expect(row).toContainText("有更新");
+    await expect(row).not.toContainText("待核对");
+    expect((await row.innerText()).match(/12345/g)?.length).toBe(1);
+    await expect(page.getByRole("progressbar")).toHaveAttribute("value", "3");
+    await page.screenshot({ path: ".tools/mods-new.png", fullPage: true });
+    await page.setViewportSize({ width: 360, height: 800 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(360);
+    await page.screenshot({
+      path: ".tools/mods-new-mobile.png",
+      fullPage: true,
+      animations: "disabled",
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const remove = row.getByRole("button", { name: "删除" });
+    await remove.click();
+    await page.locator("dialog").getByText("取消").click();
+    await expect(row).toBeVisible();
+    await remove.click();
+    await page.locator("dialog .primary").click();
+    await expect(row).toHaveCount(0);
+    await nav("日志中心");
+    for (const n of ["全船日记", "错误报告"]) {
+      await btn("生成" + n).click();
+      await expect(page.locator("dialog[open]")).toContainText("OpenCode");
+      await page.locator("dialog").getByText("取消").click();
+    }
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByText("下载全部原文").click(),
+    ]);
+    expect(readFileSync(await download.path(), "utf8")).toContain("1 : Diver");
+    await btn("调整滚动容量").click();
+    const size = page.getByLabel("日志容量上限", { exact: false });
+    await expect(size).toHaveValue("50");
+    await size.fill("80");
+    await btn("保存策略").click();
+    await expect(page.locator(".toast")).toContainText("已保存运行策略");
+    await nav("日志中心");
+    await expect(page.getByText(/80 MB/)).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    child.kill();
+  }
+});

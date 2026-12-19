@@ -2,7 +2,10 @@
 import { version } from "../package.json";
 import { ref, computed, onMounted, nextTick, watch } from "vue";
 import {
-  Monitor, Sun, Moon, CheckCircle2,
+  Monitor,
+  Sun,
+  Moon,
+  CheckCircle2,
   CircleAlert,
   Waves,
   Settings2,
@@ -39,6 +42,7 @@ import {
   ArrowDown,
   Download,
 } from "lucide-vue-next";
+import EPInstaller from "./EPInstaller.vue";
 import ServerEditor from "./ServerEditor.vue";
 import LogReport from "./LogReport.vue";
 import LogHistory from "./LogHistory.vue";
@@ -49,6 +53,7 @@ import TerminalText from "./TerminalText.vue";
 import metadata from "./serverFields.json";
 import Jump from "./Jump.vue";
 import Confirm from "./Confirm.vue";
+import PerformanceChart from "./PerformanceChart.vue";
 import Spark from "./Spark.vue";
 import Sea from "./Sea.vue";
 import {
@@ -127,14 +132,40 @@ const mods = ref<any>({}),
   modSearch = ref(""),
   modFolder = ref(""),
   zip = ref<File>(),
-  details = ref<any[]>([]),
+  details = ref<Record<string, number>>({}),
+  checking = ref(false),
+  checkedAt = ref(""),
+  checkError = ref(""),
   saves = ref<any>({}),
   logPage = ref<LogPage>({ items: [], dates: [], more: false }),
   logFilter = ref({ Period: "", Name: "", Value: "" }),
   report = ref<Report>(),
   loading = ref(false),
   player = ref(""),
-  perm = ref("Kick");
+  perm = ref("");
+const playerPermissions = permissions.filter(
+  (p) => !["Kick", "Ban"].includes(p),
+);
+const permissionData = ref<any>({}),
+  permissionError = ref(""),
+  permissionSearch = ref("");
+const savedPlayers = computed(() =>
+  (permissionData.value.list || []).filter((r: any) =>
+    [r.Name, r.Account, r.Permissions, r.Preset, ...(r.Commands || [])]
+      .join(" ")
+      .toLowerCase()
+      .includes(permissionSearch.value.trim().toLowerCase()),
+  ),
+);
+async function loadPermissions() {
+  permissionError.value = "";
+  try {
+    permissionData.value = await api("permissions");
+  } catch (e: any) {
+    permissionError.value = e.message;
+    permissionData.value = {};
+  }
+}
 const dialog = ref<InstanceType<typeof Confirm>>();
 const ask = async (text: string, action?: string) =>
   dialog.value?.ask(text, action);
@@ -166,7 +197,7 @@ const mode = computed(
 );
 const scopes = [
   [],
-  ["AutoPanel", "AutoGame", "Recovery", "PlainPipe", "Days"],
+  ["AutoPanel", "AutoGame", "Recovery", "PlainPipe", "Days", "LogMB"],
   ["Model", "Limit", "RoundAI", "CrashAI", "DailyAI"],
   [],
   ["BackupAt", "RestartAt", "AnnounceAt", "DailyAt", "Announcement"],
@@ -232,11 +263,11 @@ function findLocal(id: string) {
     Object.keys(items.value).find(
       (k) =>
         items.value[k].ID === id &&
-        items.value[k].Side &&
+        items.value[k].Present &&
         /\/LocalMods\//i.test(k),
     ) ||
     Object.keys(items.value).find(
-      (k) => items.value[k].ID === id && items.value[k].Side,
+      (k) => items.value[k].ID === id && items.value[k].Present,
     )
   );
 }
@@ -263,15 +294,19 @@ async function importList(f?: File) {
   if (!imported.value.length)
     throw Error("未识别 Workshop 清单或 602960 下载项");
 }
-async function batch(op: string, ids: string[]) {
+async function batch(op: string, ids: string[], verifyUnknown = false) {
   if (!ids.length) throw Error("没有可操作的工坊项目");
   await act(
     op,
-    { Order: ids },
-    (op === "sync" ? "从缓存同步" : "从 SteamCMD 下载并同步") +
+    { Order: ids, VerifyUnknown: verifyUnknown },
+    (verifyUnknown
+      ? "核验旧包，可能下载工坊副本并替换有差异的文件。确认处理"
+      : op === "sync"
+        ? "从缓存同步"
+        : "检查版本，按需下载并同步") +
       " " +
       ids.length +
-      " 项到 LocalMods？已有同 ID 的数字目录或旧版 Workshop-ID 文件夹会先备份再替换。\n" +
+      " 项到 LocalMods？同 ID 的本地目录会先备份再替换，包括自定义名称的目录。额外目录的副本不会改动。\n" +
       ids.slice(0, 18).join("、") +
       (ids.length > 18 ? " …" : ""),
   );
@@ -313,7 +348,9 @@ const modsList = computed(() =>
   ].filter(
     (k) =>
       (filterMods.value === "all" ||
-        (filterMods.value === "enabled") === enabled.value.includes(k)) &&
+        (filterMods.value === "updates"
+          ? modState(items.value[k]).includes("有更新")
+          : (filterMods.value === "enabled") === enabled.value.includes(k))) &&
       (items.value[k].Name + k + items.value[k].ID)
         .toLowerCase()
         .includes(modSearch.value.toLowerCase()),
@@ -361,6 +398,27 @@ async function logout() {
   await api("logout");
   location.reload();
 }
+function finishedMods(l: any) {
+  return l.Src === "工坊" && /^模组(更新|同步|回滚)完成/.test(l.Msg);
+}
+async function refreshModInfo() {
+  // Updating a package does not discard a pending load-order edit.
+  const current = mods.value;
+  try {
+    const view = await api("mods");
+    if (
+      page.value !== 4 ||
+      current !== mods.value ||
+      current.hash !== view.hash
+    )
+      return;
+    if (enabled.value.some((k) => !view.items[k])) return;
+    current.items = view.items;
+    void checkMods();
+  } catch (e: any) {
+    notify(e.message, true);
+  }
+}
 function connect() {
   const ws = (socket = new WebSocket(
     (location.protocol === "https:" ? "wss://" : "ws://") +
@@ -371,6 +429,15 @@ function connect() {
     connected.value = true;
     let d = JSON.parse(e.data);
     live.value = d;
+    if (
+      page.value === 4 &&
+      !loading.value &&
+      logs.value.length &&
+      d.logs.some((l: any) => finishedMods(l) && l.ID > logs.value.at(-1).ID)
+    ) {
+      if (!dirty.value) void refresh();
+      else void refreshModInfo();
+    }
     points.value = [...points.value, { cpu: d.cpu, mem: d.mem }].slice(-36);
     if (
       pending.value &&
@@ -379,6 +446,13 @@ function connect() {
       pending.value = "";
 
     if (d.logs.length) {
+      if (page.value !== 8 || section.value !== 0) {
+        const epResult = d.logs.find(
+          (x: any) =>
+            x.Src === "EP" && logs.value.length && x.ID > logs.value.at(-1).ID,
+        );
+        if (epResult) notify(epResult.Msg, d.ep?.Failed);
+      }
       const lastAI = d.logs.filter((x: any) => x.Src === "AI").at(-1);
       if (lastAI) aiStatus.value = lastAI.Msg;
       logs.value = [
@@ -392,13 +466,15 @@ function connect() {
       ) {
         const notice = d.logs
           .filter(
-            (l: any) =>
-              l.Src === "AI" ||
-              l.Src === "任务" ||
-              l.Msg.includes("模组任务结束"),
+            (l: any) => l.Src === "AI" || l.Src === "任务" || finishedMods(l),
           )
           .at(-1);
-        if (notice) notify(notice.Msg, /失败|错误|未执行/.test(notice.Msg));
+        if (notice)
+          notify(
+            notice.Msg,
+            /失败|错误|未执行/.test(notice.Msg) &&
+              !notice.Msg.includes("，0个模组"),
+          );
         if (page.value === 6 && !logsSection.value) safe(refresh);
       }
     }
@@ -469,11 +545,17 @@ async function refresh(appendLogs = false) {
       form.value = await api("settings");
       draft.value = { ...form.value.fields };
     }
+    if (p === 3) await loadPermissions();
     if (p === 4) {
       mods.value = {};
-      mods.value = await api("mods");
+      const view = await api("mods");
+      if (ticket !== loadID) return;
+      mods.value = view;
       savedOrder.value = JSON.stringify(mods.value.order);
-      details.value = [];
+      details.value = {};
+      checkedAt.value = "";
+      checkError.value = "";
+      void checkMods();
     }
     if (p === 5) saves.value = await api("saves");
     if (p === 6) {
@@ -521,6 +603,10 @@ async function act(op: string, data: any = {}, question = "") {
     update: "更新服务端",
     test: "测试连接",
     ai: "发送分析",
+    "perf.enable": "启用本机 TPS 监测",
+    "ep.install": "安装 EP",
+    "ep.rollback": "恢复备份",
+    "ep.check": "检查 EP 版本",
     workshop: "下载并同步",
     rollback: "回滚",
     sync: "同步缓存",
@@ -533,6 +619,10 @@ async function act(op: string, data: any = {}, question = "") {
   }
   try {
     await api(op, data);
+    if (op.startsWith("ep.")) {
+      message.value = "";
+      return;
+    }
     notify(
       op === "backup" || op === "restore"
         ? actions[op] + "完成"
@@ -554,6 +644,8 @@ async function send(value = cmd.value) {
   if (/^giveprem(?:\s|$)/i.test(value.trim()))
     throw Error("授予权限请用 giveperm，按 Tab 可修正拼写");
   await api("send", { Value: value.trimEnd() });
+  filter.value = "";
+  consoleKind.value = "";
   if (!/password|secret|token|api.?key|密码/i.test(value))
     history.value.push(value);
   index.value = history.value.length;
@@ -576,7 +668,15 @@ function pause() {
   scroll();
 }
 const visible = computed(() => {
-  const entries = paused.value ? frozen.value : logs.value;
+  // DedicatedServer wraps lists in a pair of asterisk-only lines.
+  const raw = paused.value ? frozen.value : logs.value;
+  const entries = raw.flatMap((l, i) => {
+    if (l.Src !== "终端" || !/^(?:\*{15}|\*{17})$/.test(l.Msg)) return [l];
+    const prev = raw[i - 1];
+    if (prev?.Src === "终端" && prev.Msg === l.Msg)
+      return [{ ...l, Msg: "查询结果为空", ANSI: "" }];
+    return [];
+  });
   if (page.value === 0) return entries.slice(-7);
   const text = filter.value.toLowerCase();
   return entries.filter(
@@ -698,6 +798,22 @@ async function saveConfig() {
   const i = page.value === 7 ? 4 : section.value;
   const payload = { ...savedConfig.value };
   for (const k of scopes[i]) payload[k] = c.value[k];
+  if (i === 1) {
+    if (
+      !Number.isInteger(payload.LogMB) ||
+      payload.LogMB < 1 ||
+      payload.LogMB > 1024
+    )
+      throw Error("日志容量应为 1–1024 MB 的整数");
+    if (
+      payload.LogMB < savedConfig.value.LogMB &&
+      !(await ask(
+        "缩小容量将滚动删除超出上限的旧日志，请先下载需要保留的记录。",
+        "缩小容量",
+      ))
+    )
+      return;
+  }
   await api("config.save", {
     Config: payload,
     Value: i === 2 ? newKey.value : "",
@@ -792,28 +908,101 @@ async function preset(e: Event) {
   mods.value.order = order;
   notify("已载入预设，核对后保存");
 }
+const workshopIDs = computed(() => [
+  ...new Set<string>(
+    Object.values<any>(items.value)
+      .filter((m) => m.Present && /^[1-9]\d{0,19}$/.test(m.ID))
+      .map((m) => m.ID),
+  ),
+]);
+let checkID = 0;
 async function checkMods() {
-  const ids = [
-    ...new Set<string>(
-      Object.values<any>(items.value)
-        .map((m) => m.ID)
-        .filter((v) => v && v !== "0"),
-    ),
-  ];
-  details.value = [];
-  if (!ids.length) throw Error("未识别到工坊 ID");
-  for (let i = 0; i < ids.length; i += 100) {
-    let part = await api("check", { Order: ids.slice(i, i + 100) });
-    for (let m of part || []) {
-      const local = Object.values<any>(items.value).find(
-        (x) => x.ID === m.Publishedfileid,
-      );
-      details.value.push({
-        ...m,
-        newer: local?.Modified && m.Time_updated > local.Modified,
-      });
+  const ticket = ++checkID,
+    ids = workshopIDs.value;
+  checking.value = !!ids.length;
+  checkError.value = "";
+  if (!ids.length) return;
+  const next: Record<string, number> = {};
+  try {
+    for (let i = 0; i < ids.length; i += 100) {
+      const rows = await api("check", { Order: ids.slice(i, i + 100) });
+      if (ticket !== checkID) return;
+      for (const m of rows || [])
+        if (
+          m.Result === 1 &&
+          m.Consumer_app_id === 602960 &&
+          m.Time_updated > 0
+        )
+          next[m.Publishedfileid] = m.Time_updated;
     }
+    details.value = next;
+    checkedAt.value = new Date().toLocaleTimeString("zh-CN");
+  } catch (e: any) {
+    if (ticket === checkID) {
+      details.value = next;
+      checkedAt.value = "";
+      checkError.value = "工坊查询失败，稍后可重试。" + e.message;
+    }
+  } finally {
+    if (ticket === checkID) checking.value = false;
   }
+}
+setInterval(
+  () => {
+    if (page.value === 4 && !live.value.busy && !checking.value)
+      void checkMods();
+  },
+  30 * 60 * 1000,
+);
+function modState(m: any) {
+  if (!m.Present || !m.ID) return "";
+  const ts = details.value[m.ID];
+  if (!ts)
+    return checking.value
+      ? "检查中"
+      : checkError.value
+        ? "查询失败"
+        : "工坊不可用";
+  if (m.Installed) return ts > m.Installed ? "有更新" : "已是最新";
+  return m.Modified && ts > m.Modified ? "可能有更新" : "版本未知";
+}
+const uncertain = computed(() =>
+  Object.values<any>(items.value)
+    .filter((m) => m.Local && modState(m) === "版本未知")
+    .map((m) => m.ID),
+);
+const outdated = computed(() => [
+  ...new Set<string>(
+    Object.values<any>(items.value)
+      .filter((m) => m.Local && modState(m).includes("有更新"))
+      .map((m) => m.ID),
+  ),
+]);
+const savedEnabled = computed<string[]>(() =>
+  JSON.parse(savedOrder.value || "[]"),
+);
+async function deleteMod(p: string) {
+  const m = items.value[p];
+  if (
+    !(await ask(
+      "删除未启用的模组「" +
+        m.Name +
+        "」？\n" +
+        p.slice(0, p.lastIndexOf("/")) +
+        "\n整个模组文件夹将移至" +
+        (m.Local ? "游戏根目录" : "额外模组目录（可能影响其他实例）") +
+        "下的 .abyss-trash，可手动恢复。",
+      "确认删除",
+    ))
+  )
+    return;
+  await api("mods.delete", {
+    Value: p,
+    Hash: mods.value.hash,
+    Name: m.Fingerprint,
+  });
+  delete items.value[p];
+  notify("已移至 .abyss-trash");
 }
 async function steam(collection = false) {
   let s = id.value.match(/(?:id=|^)(\d+)/)?.[1];
@@ -821,8 +1010,8 @@ async function steam(collection = false) {
   let order = collection ? await api("collection", { Value: s }) : [s];
   await act(
     "workshop",
-    { Order: order },
-    "确认下载并替换 LocalMods 中同 ID 的数值或 Workshop-ID 目录？\n" +
+    { Order: order, VerifyUnknown: !collection },
+    "确认检查更新并按需替换 LocalMods 中同 ID 的目录（含自定义名称）？会先备份。\n" +
       order.join("、"),
   );
 }
@@ -866,6 +1055,7 @@ watch(
   () => live.value.pid,
   () => {
     player.value = "";
+    perm.value = "";
     afterAction.value = undefined;
   },
 );
@@ -875,6 +1065,8 @@ async function playerAction(op: string) {
   if (!target) throw Error("请输入昵称或玩家编号，特殊字符昵称请改用编号");
   const numeric = /^\d+$/.test(name),
     permission = op.endsWith("perm");
+  if (permission && !playerPermissions.includes(perm.value))
+    throw Error("请先选择权限");
   const line =
     (numeric || permission ? op : op.replace(/id$/, "")) +
     " " +
@@ -894,8 +1086,12 @@ async function playerAction(op: string) {
       throw Error("在线状态已变化，请重新核对玩家");
     const last = live.value.last;
     await send(line);
-    if (permission) afterAction.value = last;
-    else go(1);
+    if (permission) {
+      afterAction.value = last;
+      setTimeout(() => {
+        if (page.value === 3) loadPermissions();
+      }, 1800);
+    } else go(1);
   }
 }
 const paths = ["Root", "Exe", "Steam", "Workshop", "Mods", "Saves", "Logs"];
@@ -914,13 +1110,24 @@ const themes = {
   dark: { label: "深色", icon: Moon },
 };
 const savedTheme = localStorage.getItem("abyss-theme");
-const theme = ref<keyof typeof themes>(savedTheme === "light" || savedTheme === "dark" ? savedTheme : "system");
-watch(theme, (value) => {
-  if (value === "system") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = value;
-}, { immediate: true });
+const theme = ref<keyof typeof themes>(
+  savedTheme === "light" || savedTheme === "dark" ? savedTheme : "system",
+);
+watch(
+  theme,
+  (value) => {
+    if (value === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = value;
+  },
+  { immediate: true },
+);
 function cycleTheme() {
-  theme.value = theme.value === "system" ? "light" : theme.value === "light" ? "dark" : "system";
+  theme.value =
+    theme.value === "system"
+      ? "light"
+      : theme.value === "light"
+        ? "dark"
+        : "system";
   localStorage.setItem("abyss-theme", theme.value);
 }
 </script>
@@ -938,7 +1145,10 @@ function cycleTheme() {
       }}<X /></div
   ></Transition>
   <div v-if="session.ok == null" class="splash">
-    <img src="./abyss.svg" width="40" height="40" alt="" />深渊中枢<button v-if="bad" @click="safe(init)">
+    <img src="./abyss.svg" width="40" height="40" alt="" />深渊中枢<button
+      v-if="bad"
+      @click="safe(init)"
+    >
       重新连接
     </button>
   </div>
@@ -948,7 +1158,8 @@ function cycleTheme() {
       <div class="loginArt"><Waves /> EUROPA &nbsp; / &nbsp; ABYSS CORE</div>
       <div class="loginbox">
         <div class="brand">
-          <img src="./abyss.svg" width="40" height="40" alt="" />深渊中枢 <small>ABYSS CORE</small>
+          <img src="./abyss.svg" width="40" height="40" alt="" />深渊中枢
+          <small>ABYSS CORE</small>
         </div>
         <form @submit.prevent="safe(login)">
           <span v-if="!session.fingerprint" class="warn"
@@ -1034,8 +1245,14 @@ function cycleTheme() {
         ><span class="warn" v-if="!session.fingerprint">HTTP 明文</span
         ><span class="signal" :class="{ on: connected }"
           ><i />{{ connected ? "实时连接" : "连接中断" }}</span
-        ><button class="theme-toggle" @click="cycleTheme" :title="'切换主题，当前为' + themes[theme].label" :aria-label="'切换主题，当前为' + themes[theme].label">
-<component :is="themes[theme].icon" /></button><button class="account" @click="go(8, 3)" title="访问与密码">
+        ><button
+          class="theme-toggle"
+          @click="cycleTheme"
+          :title="'切换主题，当前为' + themes[theme].label"
+          :aria-label="'切换主题，当前为' + themes[theme].label"
+        >
+          <component :is="themes[theme].icon" /></button
+        ><button class="account" @click="go(8, 3)" title="访问与密码">
           <ShieldCheck /> <span class="desktop">管理员</span>
         </button>
       </header>
@@ -1152,6 +1369,30 @@ function cycleTheme() {
                 :points="points"
               />
             </section>
+          </div>
+          <PerformanceChart
+            v-if="running"
+            :perf="live.perf"
+            :connected="connected"
+          />
+          <div class="notice" v-else-if="overview.perfDisabled">
+            <span class="push">游戏性能接口已关闭</span>
+            <button
+              @click="
+                safe(async () => {
+                  await act(
+                    'perf.enable',
+                    {},
+                    '备份并修改 HTTPPanelSettings.xml？仅在 127.0.0.1 端口 ' +
+                      overview.perfPort +
+                      ' 启用令牌验证的性能查询，关闭游戏 HTTP 管理功能。下次开服生效。',
+                  );
+                  await refresh();
+                })
+              "
+            >
+              启用本机 TPS 监测
+            </button>
           </div>
         </template>
         <div v-if="[0, 1].includes(page)" :class="{ bridge: !page }">
@@ -1288,7 +1529,8 @@ function cycleTheme() {
                   v-model="player" /></label
               ><label
                 >权限<select v-model="perm">
-                  <option v-for="p in permissions">
+                  <option value="" disabled>请选择权限</option>
+                  <option v-for="p in playerPermissions" :key="p" :value="p">
                     {{ p }}
                   </option>
                 </select></label
@@ -1302,7 +1544,13 @@ function cycleTheme() {
                   giveperm: '授予权限',
                   revokeperm: '撤销权限',
                 }"
-                :disabled="!running || live.inputFailed || !player.trim()"
+                :class="{ danger: !op.endsWith('perm') }"
+                :disabled="
+                  !running ||
+                  live.inputFailed ||
+                  !player.trim() ||
+                  (op.endsWith('perm') && !perm)
+                "
                 @click="safe(() => playerAction(op))"
               >
                 {{ name }}</button><button
@@ -1317,6 +1565,9 @@ function cycleTheme() {
             <p>
               写入后请核对游戏回执。踢出或封禁时，请在控制台按提示继续输入。
             </p>
+            <p class="warn" v-if="perm === 'All'">
+              All 包含踢出、封禁及管理其他玩家权限的能力。
+            </p>
             <div v-if="afterAction !== undefined" class="output">
               <p>操作后的近期输出</p>
               <div
@@ -1328,8 +1579,47 @@ function cycleTheme() {
                 }}</em
                 ><TerminalText :entry="l" />
               </div>
-            </div></section
-        ></template>
+            </div>
+          </section>
+          <section class="pad">
+            <div class="bar">
+              <h3>已保存权限 · {{ permissionData.list?.length || 0 }}</h3>
+              <button @click="loadPermissions">刷新权限</button>
+            </div>
+            <p>
+              读取 Data/clientpermissions.xml，游戏写盘后可刷新查看。账号 ID
+              与在线编号不同。
+            </p>
+            <p v-if="permissionError" class="warn">{{ permissionError }}</p>
+            <p v-else-if="permissionData.missing">
+              未找到权限文件，首次保存玩家权限后再试。
+            </p>
+            <template v-else>
+              <input
+                class="wide"
+                placeholder="搜索玩家、账号、权限或命令"
+                v-model="permissionSearch"
+              />
+              <p v-if="!savedPlayers.length">暂无匹配的权限记录</p>
+              <div class="line" v-for="(r, i) in savedPlayers" :key="i">
+                <div class="push">
+                  <strong>{{ r.Name }}</strong> <small>{{ r.Account }}</small>
+                  <div>
+                    {{
+                      r.Preset
+                        ? "预设 · " + r.Preset
+                        : r.Permissions || "无单独权限"
+                    }}
+                  </div>
+                  <details v-if="r.Commands?.length">
+                    <summary>允许的命令 · {{ r.Commands.length }}</summary>
+                    {{ r.Commands.join("、") }}
+                  </details>
+                </div>
+              </div>
+            </template>
+          </section>
+        </template>
         <template v-if="page === 4"
           ><div class="tabs">
             <button
@@ -1340,6 +1630,47 @@ function cycleTheme() {
               {{ label }}
             </button>
           </div>
+          <section class="pad mod-progress" v-if="live.progress">
+            <div class="bar">
+              <h3>模组维护 · {{ live.progress.Phase }}</h3>
+              <strong
+                >{{ live.progress.Done }} / {{ live.progress.Total }}</strong
+              >
+            </div>
+            <progress
+              class="wide"
+              aria-label="模组进度"
+              :value="
+                live.progress.Done + (live.progress.PendingInstall || 0) / 2
+              "
+              :max="live.progress.Total"
+            />
+            <small
+              >已安装或回滚 {{ live.progress.Updated }} · 已跳过
+              {{ live.progress.Skipped }} · 失败
+              {{ live.progress.Failed?.length || 0 }}</small
+            >
+            <div v-if="live.progress.Unverified?.length" class="row">
+              <span class="warn"
+                >已跳过
+                {{ live.progress.Unverified.length }} 个缺少安装记录的旧包</span
+              >
+              <button
+                :disabled="running || !!live.busy"
+                @click="
+                  safe(() => batch('workshop', live.progress.Unverified, true))
+                "
+              >
+                单独核验旧包
+              </button>
+            </div>
+            <details v-if="live.progress.Failed?.length">
+              <summary class="warn">查看失败原因</summary>
+              <div class="records">
+                <div v-for="failure in live.progress.Failed">{{ failure }}</div>
+              </div>
+            </details>
+          </section>
           <section class="pad" v-show="modsSection === 1">
             <h3>创意工坊</h3>
             <div
@@ -1429,8 +1760,8 @@ function cycleTheme() {
               </button>
             </div>
             <p>
-              安装到 LocalMods/工坊ID，兼容旧版 Workshop-ID
-              目录。缓存同步无需重复下载。更新完成后刷新并核对顺序。
+              新包安装到
+              LocalMods/工坊ID，已有包沿用原目录。更新会跳过最新版本。同步缓存仅使用磁盘上的文件，可能覆盖新版。
             </p>
           </section>
           <section class="pad" v-show="modsSection === 2">
@@ -1453,7 +1784,7 @@ function cycleTheme() {
               <h3>加载顺序 · {{ enabled.length }} 已启用</h3>
               <button
                 class="primary"
-                :disabled="running || !mods.hash"
+                :disabled="running || !!live.busy || !mods.hash"
                 @click="safe(saveMods)"
               >
                 保存顺序
@@ -1474,7 +1805,8 @@ function cycleTheme() {
               <select v-model="filterMods">
                 <option value="all">全部模组</option>
                 <option value="enabled">已启用</option>
-                <option value="off">未启用</option></select
+                <option value="off">未启用</option>
+                <option value="updates">有更新</option></select
               ><input placeholder="查找模组" v-model="modSearch" /><button
                 @click="
                   exportFile(
@@ -1494,42 +1826,43 @@ function cycleTheme() {
                   accept=".json"
                   @change="safe(() => preset($event))"
               /></label>
-              <button @click="safe(checkMods)">查看工坊更新时间</button>
-            </div>
-            <p v-if="details.length">
-              与本地清单文件时间对比，仅作提示。其他位置的副本需切换为 LocalMods
-              中的新包。
-            </p>
-            <div class="line" v-for="d in details">
-              <span class="push"
-                >{{ d.Title || d.Publishedfileid }} ·
-                {{ d.Time_updated ? time(d.Time_updated) : "不可访问" }}</span
-              ><span class="warn" v-if="d.newer">可能有新版本</span
-              ><button
-                v-if="d.Time_updated"
-                @click="
-                  id = d.Publishedfileid;
-                  safe(() => steam());
-                "
+              <button
+                v-if="workshopIDs.length"
+                :disabled="checking || !!live.busy"
+                @click="checkMods"
               >
-                安装 / 更新
+                {{ checking ? "检查中…" : "检查更新" }}
               </button>
             </div>
-            <button
-              v-if="details.some((d) => d.newer)"
-              @click="
-                safe(() =>
-                  batch(
-                    'workshop',
-                    details
-                      .filter((d) => d.newer)
-                      .map((d) => d.Publishedfileid),
-                  ),
-                )
-              "
-            >
-              更新所有可能过期的模组
-            </button>
+            <div v-if="workshopIDs.length" class="notice">
+              <div class="push">
+                <strong>{{
+                  checking ? "正在检查工坊" : "本地可更新 · " + outdated.length
+                }}</strong>
+                <small
+                  >每 30 分钟自动检查
+                  {{ checkedAt && " · 上次 " + checkedAt }}</small
+                >
+                <div v-if="checkError" class="warn">{{ checkError }}</div>
+                <small v-else
+                  >旧包缺少安装记录时，文件时间仅用于提示。更新时会再次核对版本。</small
+                >
+              </div>
+              <button
+                v-if="uncertain.length"
+                :disabled="running || !!live.busy || checking"
+                @click="safe(() => batch('workshop', uncertain, true))"
+              >
+                核验未知版本 · {{ uncertain.length }}
+              </button>
+              <button
+                v-if="outdated.length"
+                :disabled="running || !!live.busy || checking"
+                @click="safe(() => batch('workshop', outdated))"
+              >
+                更新这些模组
+              </button>
+            </div>
             <div
               v-for="p in modsList"
               class="line modrow"
@@ -1546,14 +1879,58 @@ function cycleTheme() {
                 @change="toggleMod(p)"
               /><b>{{ enabled.includes(p) ? enabled.indexOf(p) + 1 : "—" }}</b>
               <div class="push">
-                {{ items[p].Name }}
+                <strong :title="p">{{ items[p].Name }}</strong>
+                <small class="modmeta">{{
+                  [
+                    items[p].ID && "ID " + items[p].ID,
+                    items[p].Version && "版本 " + items[p].Version,
+                    items[p].Side,
+                    items[p].Present && !items[p].Local && "额外目录",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                }}</small>
                 <small
-                  >{{ p.split("/").slice(-2, -1)[0] }} ·
-                  {{ items[p].Version }} · {{ items[p].Side }}
-                  {{ items[p].ID }}</small
+                  v-if="items[p].ID && items[p].Present"
+                  :class="{ warn: modState(items[p]).includes('有更新') }"
                 >
+                  {{ modState(items[p])
+                  }}{{
+                    details[items[p].ID]
+                      ? " · 工坊 " + time(details[items[p].ID])
+                      : ""
+                  }}
+                </small>
                 <div class="warn">{{ items[p].Warnings?.join(" / ") }}</div>
               </div>
+              <button
+                v-if="
+                  items[p].Local &&
+                  details[items[p].ID] &&
+                  modState(items[p]) !== '已是最新'
+                "
+                :disabled="running || !!live.busy"
+                @click="
+                  safe(() =>
+                    batch('workshop', [items[p].ID], !items[p].Installed),
+                  )
+                "
+              >
+                {{ items[p].Installed ? "更新" : "核验" }}
+              </button>
+              <button
+                v-if="items[p].Present && !enabled.includes(p)"
+                class="danger"
+                :disabled="running || !!live.busy || savedEnabled.includes(p)"
+                :title="
+                  savedEnabled.includes(p)
+                    ? '请先保存取消启用的修改'
+                    : '删除本地副本'
+                "
+                @click="safe(() => deleteMod(p))"
+              >
+                删除
+              </button>
               <template v-if="enabled.includes(p)"
                 ><button
                   title="上移"
@@ -1633,18 +2010,41 @@ function cycleTheme() {
               历史日志
             </button>
           </div>
+          <section class="pad">
+            <div class="bar">
+              <h3>日志下载</h3>
+              <small
+                >{{ ((live.logBytes || 0) / 1048576).toFixed(2) }} /
+                {{ c.LogMB || 50 }} MB · 最多 {{ c.Days }} 天</small
+              >
+            </div>
+            <div class="row">
+              <a class="btn" href="/api/logs.txt" download
+                ><Download />下载全部原文</a
+              >
+              <a class="btn" href="/api/logs.txt?low=1" download
+                ><Download />低 TPS 前后 30 秒</a
+              >
+              <button @click="go(8, 1)">调整滚动容量</button>
+            </div>
+            <small
+              >按时间滚动清理。下载包含当前保留的原始记录，可能含账号和密码，请妥善保管。</small
+            >
+            <small v-if="aiStatus">AI · {{ aiStatus }}</small>
+          </section>
           <LogReport
             v-if="report"
             v-show="!logsSection"
             :report="report"
             @analyze="
-              safe(() =>
-                act(
-                  'ai',
-                  {},
-                  '将近期过滤后的游戏日志发送至 OpenCode Go，可能含玩家标识。继续？',
-                ),
-              )
+              (name: string) =>
+                safe(() =>
+                  act(
+                    'ai',
+                    { Name: name },
+                    '将近期过滤后的游戏日志发送至 OpenCode Go，可能含玩家标识。继续？',
+                  ),
+                )
             "
           />
           <LogHistory
@@ -1715,7 +2115,7 @@ function cycleTheme() {
                     act(
                       'update',
                       {},
-                      '确认用 SteamCMD 更新并校验游戏文件？请先独立备份自定义游戏文件。',
+                      '确认用 SteamCMD 更新并校验游戏文件？会覆盖 EP 等自定义补丁，请先独立备份。更新后可重新检查 EP 兼容性。',
                     ),
                   )
                 "
@@ -1724,6 +2124,17 @@ function cycleTheme() {
               </button>
             </div>
           </section>
+          <EPInstaller
+            v-if="section === 0"
+            :root="c.Root || ''"
+            :demo="session.demo"
+            :unapplied="changed(0) || conf.pending"
+            :live="live"
+            :connected="connected"
+            @action="
+              (op, data, question) => safe(() => act(op, data, question))
+            "
+          />
           <section v-show="section === 1" class="pad">
             <h3>运行策略</h3>
             <label
@@ -1738,7 +2149,19 @@ function cycleTheme() {
               >日志保留天数<input
                 type="number"
                 v-model.number="c.Days" /></label
-            ><button @click="safe(saveConfig)">保存策略</button
+            ><label
+              >日志容量上限 (MB)<input
+                type="number"
+                min="1"
+                max="1024"
+                step="1"
+                v-model.number="c.LogMB"
+            /></label>
+            <small
+              >默认 50 MB，可设 1–1024
+              MB。超过容量或保留天数时自动清理最早的记录。</small
+            >
+            <button @click="safe(saveConfig)">保存策略</button
             ><label class="check"
               ><input
                 type="checkbox"

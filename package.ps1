@@ -19,12 +19,12 @@ $files = @(
  '.gitignore','LICENSE','README.md','CHANGELOG.md','docs/dashboard.png','部署说明.md','模拟体验.cmd',
  'build.ps1','package.ps1','go.mod','go.sum','package.json','package-lock.json',
  'tsconfig.json','vite.config.ts','index.html','demo.xml',
- 'app_test.go','console_encoding.go','console_encoding_test.go','files.go','game.go',
+ 'ep.go','ep_release.go','ep_install.go','ep_test.go','web/EPInstaller.vue','settings.go','permissions.go','logs.go','mods.go','performance.go','features_test.go','app_test.go','console_encoding.go','console_encoding_test.go','files.go','game.go',
  'main.go','opencode.go','pack.go','paths.go','pty_windows.go','tasks.go','upgrade_test.go',
  'tests/panel.spec.ts','tests/setup.spec.ts',
  'web/api.ts','web/App.vue','web/CommandInput.vue','web/commands.ts','web/Confirm.vue','web/LogKindFilter.vue',
  'web/europa.png','web/Jump.vue','web/LogHistory.vue','web/LogReport.vue','web/main.ts','web/Sea.vue','web/ServerEditor.vue',
- 'web/serverFields.json','web/Spark.vue','web/style.css','web/TerminalText.vue'
+ 'web/serverFields.json','web/PerformanceChart.vue','web/Spark.vue','web/style.css','web/TerminalText.vue'
 )
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $stream = [IO.File]::Create((Join-Path $PSScriptRoot $src))

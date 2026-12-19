@@ -31,7 +31,7 @@ func exportPack(w http.ResponseWriter, r *http.Request) error {
 		return errors.New("未启用模组")
 	}
 	for _, p := range order {
-		if items[p].Side == "" {
+		if !items[p].Present {
 			return errors.New("部分模组无法读取，请核对目录")
 		}
 	}

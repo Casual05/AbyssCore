@@ -36,6 +36,8 @@ export type Report = {
   causes: Record<string, number>;
   faults: Record<string, number>;
   ai: string[] | null;
+  diary?: string[];
+  diagnostics?: string[];
   rounds: {
     id: number;
     start: number;
@@ -85,9 +87,9 @@ export const labels: Record<string, string> = {
   AutoPanel: "开机启动面板（计划任务）",
   Recovery: "异常退出自动恢复",
   PlainPipe: "兼容输入模式 · 终端使用 -simpleio（下次开服生效，可能缺少颜色）",
-  RoundAI: "每局结束分析",
-  CrashAI: "崩溃分析",
-  DailyAI: "每日总结",
+  RoundAI: "每局结束生成全船日记",
+  CrashAI: "崩溃时生成错误报告",
+  DailyAI: "每日生成全船日记",
   BackupAt: "备份存档（仅停服时）",
   RestartAt: "重启运行中的服务",
   DailyAt: "生成日报（需开启每日总结）",

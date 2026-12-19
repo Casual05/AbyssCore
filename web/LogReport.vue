@@ -13,7 +13,19 @@ import {
 import { duration, time, type Report } from "./api";
 
 const props = defineProps<{ report: Report }>();
-defineEmits<{ analyze: [] }>();
+defineEmits<{ analyze: [name: string] }>();
+const reports = computed(() => [
+  {
+    name: "全船日记",
+    hint: "按时间记录船员行动、互动、伤亡与任务结果。",
+    items: props.report.diary,
+  },
+  {
+    name: "错误报告",
+    hint: "合并异常和警告，列出可能原因、检查项目和验证方法。",
+    items: props.report.diagnostics,
+  },
+]);
 
 const kinds = ["开局", "局末", "加入", "离开", "死亡", "信息", "警告", "错误"];
 const number = new Intl.NumberFormat("zh-CN");
@@ -50,7 +62,6 @@ const rounds = computed(() =>
     <section class="overview">
       <div class="bar">
         <h3><Activity />过去 24 小时</h3>
-        <button @click="$emit('analyze')"><Sparkles />AI 分析</button>
       </div>
       <dl class="counts">
         <div v-for="k in kinds" :key="k">
@@ -68,6 +79,22 @@ const rounds = computed(() =>
       </dl>
     </section>
 
+    <div class="analysis">
+      <section v-for="r in reports" :key="r.name">
+        <div class="bar">
+          <h3><Sparkles />{{ r.name }}</h3>
+          <button @click="$emit('analyze', r.name)">生成{{ r.name }}</button>
+        </div>
+        <p>{{ r.hint }}</p>
+        <small v-if="!r.items?.length"
+          >尚无报告 · 分析最近 24 小时的匹配记录</small
+        >
+        <details v-for="(s, i) in r.items" :key="s" :open="i === 0">
+          <summary class="bar">{{ s.split("\n")[0] }}<ChevronDown /></summary>
+          <pre>{{ s.slice(s.indexOf("\n") + 1) }}</pre>
+        </details>
+      </section>
+    </div>
     <div class="sample">
       <span>最近 1 万条日志</span>
       <span>死亡含生物，重复记录可能影响统计</span>
@@ -187,6 +214,7 @@ const rounds = computed(() =>
           <h3><Sparkles />AI 报告</h3>
           <ChevronDown />
         </summary>
+        <small>旧版混合报告</small>
         <details v-for="(s, i) in report.ai" :key="i">
           <summary class="bar">{{ s.split("\n")[0] }}<ChevronDown /></summary>
           <pre>{{ s.slice(s.indexOf("\n") + 1) }}</pre>
@@ -197,6 +225,20 @@ const rounds = computed(() =>
 </template>
 
 <style scoped>
+.analysis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 325px), 1fr));
+  gap: var(--gap);
+  align-items: start;
+}
+.analysis summary {
+  padding: 10px 0;
+}
+.analysis pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+}
 .report,
 .activity {
   display: grid;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 const kind = defineModel<string>({ required: true });
 const levels = ["", "信息", "警告", "错误"];
-const events = ["加入", "离开", "开局", "局末", "死亡"];
+const events = ["加入", "离开", "开局", "局末", "死亡", "低 TPS"];
 </script>
 
 <template>

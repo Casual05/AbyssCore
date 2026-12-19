@@ -1123,3 +1123,7 @@ input:focus-visible, textarea:focus-visible { outline: none; }
   background: #08151f;
   color: #e7f1f9;
 }
+
+.modmeta, .notice .push small { display:block; }
+.mod-progress progress { accent-color:var(--mint); height:12px; }
+.mod-progress { font-variant-numeric: tabular-nums; gap:10px; }

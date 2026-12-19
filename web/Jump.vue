@@ -11,7 +11,7 @@ const links = computed(() =>
   [
     ...props.titles.map((label, page) => ({ label, page, tab: 0 })),
     ...[
-      { page: 8, tab: 0, label: "服务端路径 · SteamCMD" },
+      { page: 8, tab: 0, label: "服务端路径 · SteamCMD · BarotraumaEP" },
       { page: 8, tab: 1, label: "运行策略 · 自启与动效" },
       { page: 8, tab: 2, label: "AI 分析 · OpenCode Go" },
       { page: 8, tab: 3, label: "访问与密码 · HTTPS" },

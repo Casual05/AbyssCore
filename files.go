@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -169,19 +168,17 @@ func settings(q Request) (any, error) {
 				if len(s) > 4096 || strings.ContainsRune(s, 0) {
 					return nil, errInvalid
 				}
-				if k == "port" || k == "queryport" || k == "maxplayers" {
-					n, e := strconv.Atoi(s)
-					if e != nil || n < 1 || n > 65535 || k == "maxplayers" && n > 255 {
-						return nil, errors.New("端口或人数超出有效范围")
-					}
+				if e := validateNumber(field, s); e != nil {
+					return nil, e
 				}
-				if (strings.EqualFold(v.Value, "true") || strings.EqualFold(v.Value, "false")) && k != "password" && s != "True" && s != "False" {
+				spec, known := fieldSpecs[strings.ToLower(field)]
+				if (spec.Type == "bool" || !known) && (strings.EqualFold(v.Value, "true") || strings.EqualFold(v.Value, "false")) && s != "True" && s != "False" {
 					return nil, errInvalid
 				}
 				v.Value = s
 			}
 			if k == "port" || k == "queryport" {
-				ports[k] = v.Value
+				ports[k] = strings.TrimLeft(v.Value, "+0")
 			}
 			fields[field] = v.Value
 			if k == "password" {
@@ -200,7 +197,9 @@ func settings(q Request) (any, error) {
 
 type Mod struct {
 	Name, Path, Version, ID, Side string
-	Modified                      int64
+	Modified, Installed           int64
+	Present, Local                bool
+	Fingerprint                   string
 	Warnings                      []string
 }
 
@@ -226,18 +225,18 @@ func mods(q Request) (any, error) {
 	items := map[string]*Mod{}
 	order := []string{}
 	seen := map[string]string{}
-	for _, root := range []string{localMods(), a.c.Mods} {
-		if root == "" {
+	for ix, root := range []string{localMods(), a.c.Mods} {
+		if root == "" || ix > 0 && strings.EqualFold(root, localMods()) {
 			continue
 		}
 		dirs, _ := os.ReadDir(root)
 		for _, dir := range dirs {
-			if !dir.IsDir() {
+			if !dir.IsDir() || strings.HasPrefix(dir.Name(), ".stage-") || strings.HasPrefix(dir.Name(), ".incoming-") {
 				continue
 			}
 			p := filepath.Join(root, dir.Name(), "filelist.xml")
 			doc := etree.NewDocument()
-			if doc.ReadFromFile(p) != nil || doc.Root() == nil {
+			if doc.ReadFromFile(p) != nil || doc.Root() == nil || !strings.EqualFold(doc.Root().Tag, "contentpackage") {
 				continue
 			}
 			el := doc.Root()
@@ -245,7 +244,7 @@ func mods(q Request) (any, error) {
 				continue
 			}
 			id := attr(el, "steamworkshopid")
-			m := &Mod{Name: attr(el, "name"), ID: id, Version: attr(el, "modversion"), Path: filepath.ToSlash(p), Side: "待核对", Warnings: []string{}}
+			m := &Mod{Name: attr(el, "name"), ID: id, Version: attr(el, "modversion"), Path: filepath.ToSlash(p), Present: true, Local: strings.EqualFold(root, localMods()), Warnings: []string{}}
 			if st, e := os.Stat(p); e == nil {
 				m.Modified = st.ModTime().Unix()
 			}
@@ -272,6 +271,11 @@ func mods(q Request) (any, error) {
 				}
 				seen[id] = m.Path
 			}
+			if id == "0" {
+				m.ID = ""
+			}
+			m.Fingerprint = modFingerprint(p)
+			m.Installed = installedTime(m.Path, m.Fingerprint, attr(el, "installtime"))
 			items[m.Path] = m
 		}
 	}
@@ -294,7 +298,7 @@ func mods(q Request) (any, error) {
 	}
 	deps := map[string][]string{}
 	for _, m := range items {
-		if m.Side == "" {
+		if !m.Present {
 			continue
 		}
 		doc := etree.NewDocument()
