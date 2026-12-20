@@ -524,6 +524,10 @@ test("admin workflows in isolated demo", async ({ page, request }) => {
     "LocalMods/12345/filelist.xml",
     '<contentpackage name="声呐增强" modversion="3.1" installtime="100"/>',
   );
+  put(
+    "LocalMods/Other/filelist.xml",
+    '<contentpackage name="模拟艇体" modversion="1.0"/>',
+  );
   const child = spawn(
     "release/AbyssCore.exe",
     ["-demo", "-quiet", "-home", home],
@@ -547,21 +551,25 @@ test("admin workflows in isolated demo", async ({ page, request }) => {
       .toBe(200);
     expect((await request.get(base + "/api/logs.txt")).status()).toBe(401);
     let checks = 0;
-    await page.route("**/api/action", (route) => {
+    let cache: any;
+    await page.route("**/api/action", async (route) => {
       const q = route.request().postDataJSON();
+      if (q.Op === "mods") {
+        const response = await route.fetch();
+        const view = await response.json();
+        const now = Math.floor(Date.now() / 1000);
+        cache = {
+          ...view.workshop,
+          checkedAt: now,
+          nextAt: now + 1800,
+          details: { "12345": 1780000000 },
+        };
+        view.workshop = cache;
+        return route.fulfill({ response, json: view });
+      }
       if (q.Op !== "check") return route.continue();
       checks++;
-      expect(q.Order).toEqual(["12345"]);
-      return route.fulfill({
-        json: [
-          {
-            Publishedfileid: "12345",
-            Result: 1,
-            Time_updated: 1780000000,
-            Consumer_app_id: 602960,
-          },
-        ],
-      });
+      return route.fulfill({ json: cache });
     });
     await page.routeWebSocket("**/api/live", (ws) => {
       const server = ws.connectToServer();
@@ -640,7 +648,13 @@ test("admin workflows in isolated demo", async ({ page, request }) => {
     await expect(page.locator(".entry")).toContainText("(s)");
     await nav("模组管理");
     await expect(page.getByText("更新这些模组")).toBeVisible();
-    expect(checks).toBe(1);
+    expect(checks).toBe(0);
+    await btn("刷新").click();
+    await expect(page.getByText("更新这些模组")).toBeVisible();
+    expect(checks).toBe(0);
+    await btn("立即检查更新").click();
+    await expect.poll(() => checks).toBe(1);
+    await expect(btn("立即检查更新")).toBeEnabled();
     const row = page.locator(".modrow").filter({ hasText: "声呐增强" });
     await expect(row).toContainText("有更新");
     await expect(row).not.toContainText("待核对");
@@ -664,6 +678,18 @@ test("admin workflows in isolated demo", async ({ page, request }) => {
     await remove.click();
     await page.locator("dialog .primary").click();
     await expect(row).toHaveCount(0);
+    await btn("批量删除").click();
+    await expect(page.locator(".modrow")).toHaveCount(2);
+    await expect(page.getByText("深海声呐 · 模拟包")).toHaveCount(0);
+    await btn("全选当前结果").click();
+    await btn("删除所选（2）").click();
+    await expect(page.locator("dialog[open]")).toContainText("模拟艇体");
+    await page.locator("dialog").getByText("取消").click();
+    await expect(page.locator(".modrow")).toHaveCount(2);
+    await btn("删除所选（2）").click();
+    await page.locator("dialog .primary").click();
+    await expect(page.locator(".modrow")).toHaveCount(1);
+    await expect(page.getByText("深海声呐 · 模拟包")).toBeVisible();
     await nav("日志中心");
     for (const n of ["全船日记", "错误报告"]) {
       await btn("生成" + n).click();

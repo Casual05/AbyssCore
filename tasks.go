@@ -8,21 +8,18 @@ import (
 	"fmt"
 	"github.com/beevik/etree"
 	"golang.org/x/sys/windows"
-	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unsafe"
 )
 
-var mutating = map[string]bool{"perf.enable": true, "mods.delete": true, "paths.save": true, "sync": true, "config.save": true, "access": true, "settings.save": true, "mods.save": true, "start": true, "stop": true, "restart": true, "kill": true, "restore": true, "backup": true, "workshop": true, "rollback": true, "update": true, "ai": true}
+var mutating = map[string]bool{"saves.delete": true, "saves.settings": true, "perf.enable": true, "mods.delete": true, "paths.save": true, "sync": true, "config.save": true, "access": true, "settings.save": true, "mods.save": true, "start": true, "stop": true, "restart": true, "kill": true, "restore": true, "backup": true, "workshop": true, "rollback": true, "update": true, "ai": true}
 
 func action(q Request) (any, error) {
 	switch q.Op {
@@ -79,12 +76,29 @@ func action(q Request) (any, error) {
 	case "mods", "mods.save":
 		return mods(q)
 	case "saves":
-		return saves()
-	case "backup":
-		return true, backup()
-	case "restore":
-		return true, restore(q.Name)
-	case "collection", "check":
+		c, status := a.c, campaignStatus()
+		a.Unlock()
+		defer a.Lock()
+		return campaignView(c, status)
+	case "saves.settings":
+		return true, configureBackups(q)
+	case "backup", "saves.delete", "restore":
+		return manualCampaign(q)
+	case "workshop.status":
+		return workshopView(), nil
+	case "check":
+		if a.busy != "" {
+			return nil, locked
+		}
+		if a.demo {
+			return nil, errors.New("模拟环境不会连接真实创意工坊")
+		}
+		if a.c.Root == "" {
+			return nil, errors.New("请先配置服务端目录")
+		}
+		checkWorkshop(time.Now(), true)
+		return workshopView(), nil
+	case "collection":
 		a.Unlock()
 		defer a.Lock()
 		return workshopInfo(q)
@@ -134,6 +148,8 @@ func configure(q Request) error {
 		}
 	}
 	paths(a.c).apply(&c)
+	c.AutoBackupKeep = a.c.AutoBackupKeep
+	c.AutoBackup, c.Backups = a.c.AutoBackup, a.c.Backups
 	c.Model = cleanModel(c.Model)
 	q.Value = strings.TrimSpace(q.Value)
 	if c.AutoPanel != a.c.AutoPanel {
@@ -426,58 +442,6 @@ func analyze(reason string) {
 
 var numeric = regexp.MustCompile("^[0-9]{1,20}$")
 
-func workshopInfo(q Request) (any, error) {
-	f := url.Values{}
-	path := "GetCollectionDetails"
-	prefix := "publishedfileids"
-	if q.Op == "check" {
-		path = "GetPublishedFileDetails"
-		f.Set("itemcount", strconv.Itoa(len(q.Order)))
-	} else {
-		f.Set("collectioncount", "1")
-		q.Order = []string{q.Value}
-	}
-	if len(q.Order) == 0 || len(q.Order) > 100 {
-		return nil, errInvalid
-	}
-	for i, id := range q.Order {
-		if !numeric.MatchString(id) || id[0] == '0' {
-			return nil, errInvalid
-		}
-		f.Set(fmt.Sprintf("%s[%d]", prefix, i), id)
-	}
-	res, e := (&http.Client{Timeout: 20 * time.Second}).PostForm("https://api.steampowered.com/ISteamRemoteStorage/"+path+"/v1/", f)
-	if e != nil {
-		return nil, e
-	}
-	defer res.Body.Close()
-	var v struct {
-		Response struct {
-			CollectionDetails []struct {
-				Children []struct{ Publishedfileid string }
-			}
-			Publishedfiledetails []WorkshopItem
-		}
-	}
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&v) != nil {
-		return nil, errors.New("工坊响应无效")
-	}
-	if q.Op == "check" {
-		return v.Response.Publishedfiledetails, nil
-	}
-	ids := []string{}
-	for _, d := range v.Response.CollectionDetails {
-		for _, c := range d.Children {
-			if !slices.Contains(ids, c.Publishedfileid) {
-				ids = append(ids, c.Publishedfileid)
-			}
-		}
-	}
-	if len(ids) == 0 {
-		return nil, errors.New("合集为空或无权访问")
-	}
-	return ids, nil
-}
 func steam(q Request) error {
 	if !idle() {
 		return locked
@@ -506,6 +470,10 @@ func steam(q Request) error {
 				return errInvalid
 			}
 		}
+	}
+	var checking <-chan struct{}
+	if q.Op == "workshop" && a.work != nil {
+		checking = a.work.done
 	}
 	a.busy = "模组维护"
 	if q.Op != "update" {
@@ -580,7 +548,10 @@ func steam(q Request) error {
 			}
 			return
 		}
-		maintainMods(c, q, run, fetchWorkshop)
+		if checking != nil {
+			<-checking
+		}
+		maintainMods(c, q, run, cachedWorkshop)
 	}()
 	return nil
 }

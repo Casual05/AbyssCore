@@ -41,6 +41,9 @@ import (
 var assets embed.FS
 
 type Config struct {
+	AutoBackupKeep                                                     int
+	Backups                                                            string
+	AutoBackup                                                         bool
 	PlainPipe                                                          bool
 	Root, Exe, Steam, Workshop, Mods, Saves, Logs, Model, Announcement string
 	Recovery, AutoGame, AutoPanel, RoundAI, CrashAI, DailyAI           bool
@@ -68,7 +71,9 @@ type Attempt struct {
 	Until time.Time
 }
 type App struct {
-	ep epStatus
+	watcher *campaignWatcher
+	ep      epStatus
+	work    *workshopState
 	sync.Mutex
 	db                           *sql.DB
 	logBytes                     int64
@@ -139,7 +144,7 @@ func initDB() error {
 			}
 		}
 	}
-	a.c = Config{Recovery: true, LogMB: 50, Days: 30, Limit: 5, DailyAt: "22:00"}
+	a.c = Config{AutoBackupKeep: defaultKeep, AutoBackup: true, Recovery: true, LogMB: 50, Days: 30, Limit: 5, DailyAt: "22:00"}
 	if e = load("login", &a.login); e != nil {
 		return e
 	}
@@ -456,6 +461,7 @@ func main() {
 		demoFiles()
 	}
 	go schedule()
+	go watchCampaigns()
 	if l.Plain {
 		log.Fatal(server.Serve(ln))
 	} else {

@@ -122,7 +122,21 @@ func applyPaths(p Paths) error {
 	if e := save("config", c); e != nil {
 		return e
 	}
+	if a.c.Saves != c.Saves {
+		a.watcher = nil
+		if c.Saves != "" && c.AutoBackup {
+			a.watcher = loadCampaignWatch(c)
+			if a.watcher.Known == nil {
+				if files, e := scanCampaigns(c); e == nil {
+					a.watcher.baseline(files)
+				}
+			}
+		}
+	}
 	a.c = c
+	if a.work != nil && a.work.key != workshopKey(c) {
+		a.work = nil
+	}
 	a.ep = epStatus{}
 	a.progress = nil
 	return save("draftPaths", nil)

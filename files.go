@@ -57,6 +57,7 @@ func demoFiles() {
 		"config_player.xml":            "<config><contentpackages><regularpackages><package path=\"LocalMods/Sonar/filelist.xml\"/></regularpackages></contentpackages></config>",
 		"LocalMods/Sonar/filelist.xml": "<contentpackage name=\"深海声呐 · 模拟包\" modversion=\"1.2\"/>",
 		"LocalMods/Map/filelist.xml":   "<contentpackage name=\"航线图 · 模拟包\" modversion=\"1.0\"/>",
+		"Saves/Demo_CharacterData.xml": "<CharacterData/>",
 		"Saves/Demo.save":              "simulation"} {
 		p := filepath.Join(root, name)
 		if _, e := os.Stat(p); os.IsNotExist(e) {
@@ -340,155 +341,10 @@ func mods(q Request) (any, error) {
 		}
 		return true, commit(file, d, q.Hash)
 	}
-	return J{"items": items, "order": order, "hash": h}, nil
+	return J{"items": items, "order": order, "hash": h, "workshop": workshopView()}, nil
 }
 func single(v string) bool {
 	return filepath.IsLocal(v) && filepath.Base(v) == v && v != "." && !strings.ContainsAny(v, ":/\\")
-}
-func backupDir() string { return "data/backups" }
-func saves() (any, error) {
-	if a.c.Saves == "" {
-		return nil, errors.New("请先设置战役存档目录")
-	}
-	dirs, e := os.ReadDir(a.c.Saves)
-	if e != nil {
-		return nil, e
-	}
-	out := []J{}
-	for _, d := range dirs {
-		if strings.EqualFold(filepath.Ext(d.Name()), ".save") {
-			if i, e := d.Info(); e == nil {
-				out = append(out, J{"name": d.Name(), "size": i.Size(), "time": i.ModTime().Unix()})
-			}
-		}
-	}
-	b, _ := os.ReadDir(backupDir())
-	bs := []string{}
-	for _, d := range b {
-		if filepath.Ext(d.Name()) == ".zip" {
-			bs = append(bs, d.Name())
-		}
-	}
-	slices.Reverse(bs)
-	return J{"files": out, "backups": bs}, nil
-}
-func backup() error {
-	if !idle() {
-		return locked
-	}
-	if a.c.Saves == "" {
-		return errors.New("未配置存档目录")
-	}
-	dirs, e := os.ReadDir(a.c.Saves)
-	if e != nil {
-		return e
-	}
-	if e = os.MkdirAll(backupDir(), 0700); e != nil {
-		return e
-	}
-	p := filepath.Join(backupDir(), stamp()+".zip")
-	f, e := os.Create(p + ".tmp")
-	if e != nil {
-		return e
-	}
-	defer os.Remove(p + ".tmp")
-	defer f.Close()
-	z := zip.NewWriter(f)
-	count := 0
-	for _, d := range dirs {
-		if !d.Type().IsRegular() || !strings.EqualFold(filepath.Ext(d.Name()), ".save") {
-			continue
-		}
-		b, e := os.ReadFile(filepath.Join(a.c.Saves, d.Name()))
-		if e != nil {
-			return e
-		}
-		w, e := z.Create(d.Name())
-		if e != nil {
-			return e
-		}
-		if _, e = w.Write(b); e != nil {
-			return e
-		}
-		count++
-	}
-	if count == 0 {
-		return errors.New("没有 .save 存档")
-	}
-	if e = z.Close(); e != nil {
-		return e
-	}
-	if e = f.Close(); e != nil {
-		return e
-	}
-	return os.Rename(p+".tmp", p)
-}
-func restore(n string) error {
-	if !idle() {
-		return locked
-	}
-	if !single(n) || !strings.HasSuffix(n, ".zip") || a.c.Saves == "" {
-		return errInvalid
-	}
-	z, e := zip.OpenReader(filepath.Join(backupDir(), n))
-	if e != nil {
-		return e
-	}
-	defer z.Close()
-	all := map[string][]byte{}
-	size := 0
-	for _, v := range z.File {
-		if !single(v.Name) || !strings.EqualFold(filepath.Ext(v.Name), ".save") {
-			return errInvalid
-		}
-		r, e := v.Open()
-		if e != nil {
-			return e
-		}
-		b, e := io.ReadAll(io.LimitReader(r, 256<<20))
-		r.Close()
-		size += len(b)
-		if e != nil || len(b) >= 256<<20 || size > 512<<20 {
-			return errInvalid
-		}
-		all[v.Name] = b
-	}
-	if len(all) == 0 {
-		return errInvalid
-	}
-	v, e := saves()
-	if e != nil {
-		return e
-	}
-	if len(v.(J)["files"].([]J)) > 0 {
-		if e = backup(); e != nil {
-			return e
-		}
-	}
-	for k, b := range all {
-		if e = atomicWrite(filepath.Join(a.c.Saves, k), b); e != nil {
-			return e
-		}
-	}
-	return nil
-}
-func download(w http.ResponseWriter, r *http.Request) {
-	n := r.URL.Query().Get("name")
-	if !single(n) {
-		http.Error(w, "name", 400)
-		return
-	}
-	p := filepath.Join(backupDir(), n)
-	if strings.EqualFold(filepath.Ext(n), ".save") && a.c.Saves != "" {
-		p = filepath.Join(a.c.Saves, n)
-	} else if filepath.Ext(n) != ".zip" {
-		http.Error(w, "name", 400)
-		return
-	}
-	w.Header().Set("Content-Disposition", "attachment")
-	a.Unlock()
-	defer a.Lock()
-	http.ServeFile(w, r, p)
 }
 
 var safeName = regexp.MustCompile("^[a-zA-Z0-9_-]{1,80}$")

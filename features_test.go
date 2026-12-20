@@ -114,17 +114,23 @@ func TestIncrementalWorkshop(t *testing.T) {
 	calls := 0
 	run := func(line func(string), args ...string) error {
 		calls++
-		if slices.Contains(args, "101") || slices.Contains(args, "102") || slices.Contains(args, "validate") || !slices.Contains(args, "103") {
+		if len(args) != 6 || args[2] != "+workshop_download_item" || args[4] != fmt.Sprint(102+calls) || slices.Contains(args, "validate") {
 			t.Fatal(args)
 		}
-		line("Success. Downloaded item 103 to test folder")
+		if calls == 1 {
+			line("Success. Downloaded item 103 to test folder")
+			return nil
+		}
+		if _, e := os.Stat(filepath.Join(localMods(), "103", "filelist.xml")); e != nil {
+			t.Fatal("next download started before installing previous mod")
+		}
 		line("ERROR! Download item 104 failed (Failure).")
-		return fmt.Errorf("partial")
+		return fmt.Errorf("failed")
 	}
 	q := Request{Op: "workshop", Order: []string{"101", "102", "103", "104"}}
 	maintainMods(c, q, run, fetch)
 	p := a.progress
-	if calls != 1 || p.Skipped != 1 || p.Done != 4 || p.Updated != 2 || len(p.Failed) != 1 {
+	if calls != 2 || p.Skipped != 1 || p.Done != 4 || p.Updated != 2 || len(p.Failed) != 1 {
 		t.Fatalf("%+v", p)
 	}
 	if _, e := os.Stat(filepath.Join(localMods(), "104")); !os.IsNotExist(e) {
@@ -138,7 +144,7 @@ func TestIncrementalWorkshop(t *testing.T) {
 	}
 	q.Order = q.Order[:3]
 	maintainMods(c, q, run, fetch)
-	if calls != 1 || a.progress.Skipped != 3 {
+	if calls != 2 || a.progress.Skipped != 3 {
 		t.Fatal("repeated download", a.progress)
 	}
 	if entries := history(0, "", "", 50); len(entries) != 2 || entries[0].Msg != "模组更新完成3/4，1个模组更新失败" {

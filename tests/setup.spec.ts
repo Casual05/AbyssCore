@@ -6,6 +6,7 @@ import {
   writeFileSync,
   readFileSync,
   existsSync,
+  readdirSync,
 } from "node:fs";
 import path from "node:path";
 test.use({ launchOptions: { channel: "chrome" }, ignoreHTTPSErrors: true });
@@ -201,6 +202,140 @@ test("EP install, version mismatch and restore", async ({ page, request }) => {
       '<serversettings ServerName="EP test"/>',
     );
     expect(existsSync(path.join(root, "HttpContent"))).toBeFalsy();
+  } finally {
+    child.kill();
+  }
+});
+
+test("campaign pairs, background backup, custom directory and restore", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90000);
+  const home = mkdtempSync(path.resolve(".tools/setup-"));
+  const root = path.join(home, "demo-server");
+  const dir = path.join(home, "Multiplayer");
+  const backups = path.join(home, "Campaign Backups");
+  mkdirSync(root);
+  mkdirSync(dir);
+  writeFileSync(path.join(root, "DedicatedServer.exe"), "inert placeholder");
+  const put = (n: string, data: string) =>
+    writeFileSync(path.join(dir, n), data);
+  const get = (n: string) => readFileSync(path.join(dir, n), "utf8");
+  put("261217.save", "first");
+  put("261217_CharacterData.xml", "<Crew>first</Crew>");
+  put(".261217.save.bk2", "native");
+  put(".261217_CharacterData.xml.bk1", "native-crew");
+  put("1.1 0.save", "other");
+  put("1.1 0_CharacterData.xml", "<Crew>unrelated</Crew>");
+  const child = spawn("release/AbyssCore.exe", ["-quiet", "-home", home], {
+    windowsHide: true,
+  });
+  const base = "https://127.0.0.1:8843";
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  const nav = () => page.locator("nav").getByText("战役与存档").click();
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  try {
+    await expect
+      .poll(async () => {
+        try {
+          return (await request.get(base + "/api/session")).status();
+        } catch {
+          return 0;
+        }
+      })
+      .toBe(200);
+    await page.goto(base);
+    for (let i = 0; i < 2; i++)
+      await page.locator("input").nth(i).fill("testing-panel-saves");
+    await btn("初始化面板").click();
+    await page.getByLabel("服务端根目录", { exact: true }).fill(root);
+    await page.getByLabel("战役存档目录", { exact: true }).fill(dir);
+    await btn("保存路径").click();
+    await expect(page.locator(".toast")).toContainText("已保存服务端路径");
+    await nav();
+    const card = page.locator(".campaign").filter({ hasText: "261217.save" });
+    await expect(card).toContainText("261217_CharacterData.xml");
+    await expect(page.locator(".campaign")).toHaveCount(2);
+    await expect(page.getByLabel("存档变更时自动备份")).toBeChecked();
+    const keep = page.getByLabel("每个战役保留的自动备份份数");
+    await expect(keep).toHaveValue("20");
+    await keep.fill("0");
+    await expect(btn("保存备份设置")).toBeDisabled();
+    await keep.fill("2");
+    await page.getByLabel("备份目录", { exact: true }).fill(backups);
+    await btn("保存备份设置").click();
+    await expect(page.getByText("当前目录", { exact: false })).toContainText(
+      backups,
+    );
+    await page.goto("about:blank");
+    put("261217.save", "second main");
+    await page.waitForTimeout(2800);
+    put("261217_CharacterData.xml", "<Crew>second</Crew>");
+    const archiveDir = path.join(backups, "campaigns", "261217");
+    await expect
+      .poll(
+        () =>
+          existsSync(archiveDir)
+            ? readdirSync(archiveDir).filter((n) => n.endsWith("-自动.zip"))
+                .length
+            : 0,
+        { timeout: 17000 },
+      )
+      .toBe(1);
+    await page.goto(base);
+    await nav();
+    await expect(page.locator(".archive")).toHaveCount(1);
+    await expect(page.locator(".archive")).toContainText("自动备份");
+    await expect(keep).toHaveValue("2");
+    await keep.fill("1");
+    await btn("保存备份设置").click();
+    await page.locator("dialog .primary").click();
+    await expect(btn("保存备份设置")).toBeDisabled();
+    await card.getByRole("button", { name: "单独备份" }).click();
+    await expect(page.locator(".archive")).toHaveCount(2);
+    await btn("全部备份").click();
+    await expect(page.locator(".archive")).toHaveCount(3);
+    await page.setViewportSize({ width: 360, height: 800 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(360);
+    await card.getByRole("button", { name: /专属记录/ }).click();
+    await expect(page.locator(".archive")).toHaveCount(2);
+    await card.getByRole("button", { name: "删除", exact: true }).click();
+    await expect(page.locator("dialog[open]")).toContainText(
+      "261217_CharacterData.xml",
+    );
+    await page.locator("dialog").getByText("取消").click();
+    expect(get("261217.save")).toBe("second main");
+    await card.getByRole("button", { name: "删除", exact: true }).click();
+    await page.locator("dialog .primary").click();
+    await expect(card).toHaveCount(0);
+    expect(existsSync(path.join(dir, "261217_CharacterData.xml"))).toBe(false);
+    expect(get(".261217.save.bk2")).toBe("native");
+    expect(get(".261217_CharacterData.xml.bk1")).toBe("native-crew");
+    await page
+      .locator(".archive")
+      .filter({ hasText: "删除前备份" })
+      .getByRole("button", { name: "恢复" })
+      .click();
+    await page.locator("dialog .primary").click();
+    await expect(card).toBeVisible();
+    expect(get("261217.save")).toBe("second main");
+    expect(get("261217_CharacterData.xml")).toBe("<Crew>second</Crew>");
+    expect(get("1.1 0.save")).toBe("other");
+    await page.getByLabel("存档变更时自动备份").uncheck();
+    await btn("保存备份设置").click();
+    await expect(page.getByText("监测关闭", { exact: true })).toBeVisible();
+    await btn("恢复默认目录").click();
+    await btn("保存备份设置").click();
+    await expect(page.getByText("当前目录", { exact: false })).toContainText(
+      path.join(home, "data", "backups"),
+    );
+    await expect(page.locator(".archive")).toHaveCount(0);
+    expect(readdirSync(archiveDir).length).toBeGreaterThanOrEqual(3);
+    expect(errors).toEqual([]);
   } finally {
     child.kill();
   }

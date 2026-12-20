@@ -22,6 +22,8 @@ func fixture(t *testing.T) {
 	a.game = Game{}
 	a.busy = ""
 	a.ep = epStatus{}
+	a.work = nil
+	a.watcher = nil
 	clear(a.sessions)
 	clear(a.tries)
 	if e := initDB(); e != nil {

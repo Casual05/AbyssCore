@@ -42,6 +42,7 @@ import {
   ArrowDown,
   Download,
 } from "lucide-vue-next";
+import Campaigns from "./Campaigns.vue";
 import EPInstaller from "./EPInstaller.vue";
 import ServerEditor from "./ServerEditor.vue";
 import LogReport from "./LogReport.vue";
@@ -132,11 +133,8 @@ const mods = ref<any>({}),
   modSearch = ref(""),
   modFolder = ref(""),
   zip = ref<File>(),
-  details = ref<Record<string, number>>({}),
-  checking = ref(false),
-  checkedAt = ref(""),
-  checkError = ref(""),
   saves = ref<any>({}),
+  saveOptionsDirty = ref(false),
   logPage = ref<LogPage>({ items: [], dates: [], more: false }),
   logFilter = ref({ Period: "", Name: "", Value: "" }),
   report = ref<Report>(),
@@ -235,6 +233,7 @@ const dirty = computed(() => {
     return (
       !!mods.value.hash && JSON.stringify(enabled.value) !== savedOrder.value
     );
+  if (page.value === 5) return saveOptionsDirty.value;
   if (page.value === 7) return changed(4);
   return page.value === 8 && [0, 1, 2, 3].some(changed);
 });
@@ -414,7 +413,7 @@ async function refreshModInfo() {
       return;
     if (enabled.value.some((k) => !view.items[k])) return;
     current.items = view.items;
-    void checkMods();
+    current.workshop = view.workshop;
   } catch (e: any) {
     notify(e.message, true);
   }
@@ -429,6 +428,14 @@ function connect() {
     connected.value = true;
     let d = JSON.parse(e.data);
     live.value = d;
+    if (
+      page.value === 4 &&
+      !loading.value &&
+      !d.busy &&
+      d.workshop?.Revision > (mods.value.workshop?.status?.Revision || 0)
+    ) {
+      void reloadWorkshop();
+    }
     if (
       page.value === 4 &&
       !loading.value &&
@@ -552,12 +559,14 @@ async function refresh(appendLogs = false) {
       if (ticket !== loadID) return;
       mods.value = view;
       savedOrder.value = JSON.stringify(mods.value.order);
-      details.value = {};
-      checkedAt.value = "";
-      checkError.value = "";
-      void checkMods();
+      leaveDeleteMode();
     }
-    if (p === 5) saves.value = await api("saves");
+    if (p === 5) {
+      saves.value = {};
+      saveOptionsDirty.value = false;
+      const current = await api("saves");
+      if (ticket === loadID) saves.value = current;
+    }
     if (p === 6) {
       if (logsSection.value) {
         const current = logPage.value;
@@ -915,45 +924,55 @@ const workshopIDs = computed(() => [
       .map((m) => m.ID),
   ),
 ]);
-let checkID = 0;
-async function checkMods() {
-  const ticket = ++checkID,
-    ids = workshopIDs.value;
-  checking.value = !!ids.length;
-  checkError.value = "";
-  if (!ids.length) return;
-  const next: Record<string, number> = {};
+const workshop = computed(() => mods.value.workshop || {});
+const details = computed<Record<string, number>>(
+  () => workshop.value.details || {},
+);
+const checkStatus = computed(() => {
+  const server = live.value.workshop;
+  const local = workshop.value.status;
+  if (
+    local?.Checking &&
+    !server?.Checking &&
+    local?.Revision === server?.Revision
+  )
+    return local;
+  return server?.Revision >= (local?.Revision || 0) ? server : local || {};
+});
+const startingCheck = ref(false);
+const checking = computed(
+  () => startingCheck.value || checkStatus.value.Checking,
+);
+const checkError = computed(() => workshop.value.error);
+let gettingWorkshop = false;
+async function reloadWorkshop() {
+  if (gettingWorkshop) return;
+  const current = mods.value;
+  gettingWorkshop = true;
   try {
-    for (let i = 0; i < ids.length; i += 100) {
-      const rows = await api("check", { Order: ids.slice(i, i + 100) });
-      if (ticket !== checkID) return;
-      for (const m of rows || [])
-        if (
-          m.Result === 1 &&
-          m.Consumer_app_id === 602960 &&
-          m.Time_updated > 0
-        )
-          next[m.Publishedfileid] = m.Time_updated;
-    }
-    details.value = next;
-    checkedAt.value = new Date().toLocaleTimeString("zh-CN");
+    const view = await api("workshop.status");
+    if (
+      current === mods.value &&
+      view.status.Revision >= (workshop.value.status?.Revision || 0)
+    )
+      current.workshop = view;
   } catch (e: any) {
-    if (ticket === checkID) {
-      details.value = next;
-      checkedAt.value = "";
-      checkError.value = "工坊查询失败，稍后可重试。" + e.message;
-    }
+    if (page.value === 4) notify(e.message, true);
   } finally {
-    if (ticket === checkID) checking.value = false;
+    gettingWorkshop = false;
   }
 }
-setInterval(
-  () => {
-    if (page.value === 4 && !live.value.busy && !checking.value)
-      void checkMods();
-  },
-  30 * 60 * 1000,
-);
+async function checkMods() {
+  if (checking.value) return;
+  const current = mods.value;
+  startingCheck.value = true;
+  try {
+    const data = await api("check");
+    if (current === mods.value) current.workshop = data;
+  } finally {
+    startingCheck.value = false;
+  }
+}
 function modState(m: any) {
   if (!m.Present || !m.ID) return "";
   const ts = details.value[m.ID];
@@ -961,8 +980,9 @@ function modState(m: any) {
     return checking.value
       ? "检查中"
       : checkError.value
-        ? "查询失败"
-        : "工坊不可用";
+        ? "暂未查到版本"
+        : "尚未检查";
+  if (ts < 0) return "工坊不可用";
   if (m.Installed) return ts > m.Installed ? "有更新" : "已是最新";
   return m.Modified && ts > m.Modified ? "可能有更新" : "版本未知";
 }
@@ -981,28 +1001,66 @@ const outdated = computed(() => [
 const savedEnabled = computed<string[]>(() =>
   JSON.parse(savedOrder.value || "[]"),
 );
-async function deleteMod(p: string) {
-  const m = items.value[p];
+const deletingMods = ref(false);
+const selectedForDelete = ref<string[]>([]);
+const removingMods = ref(false);
+const deletable = computed(() =>
+  modsList.value.filter(
+    (p) =>
+      items.value[p]?.Present &&
+      !enabled.value.includes(p) &&
+      !savedEnabled.value.includes(p),
+  ),
+);
+const toDelete = computed(() =>
+  deletable.value.filter((p) => selectedForDelete.value.includes(p)),
+);
+function leaveDeleteMode() {
+  deletingMods.value = false;
+  selectedForDelete.value = [];
+}
+watch(modsSection, leaveDeleteMode);
+watch([filterMods, modSearch], () => {
+  selectedForDelete.value = [];
+});
+async function deleteMods(list: string[]) {
+  if (
+    removingMods.value ||
+    !list.length ||
+    list.some((p) => !deletable.value.includes(p))
+  )
+    return;
+  const fields = Object.fromEntries(
+    list.map((p) => [p, items.value[p].Fingerprint]),
+  );
+  const hash = mods.value.hash;
+  const names = list.map(
+    (p) => items.value[p].Name + " · " + p.slice(0, p.lastIndexOf("/")),
+  );
+  const extra = list.some((p) => !items.value[p].Local)
+    ? "其中包含额外模组目录的副本，可能影响其他实例。\n"
+    : "";
   if (
     !(await ask(
-      "删除未启用的模组「" +
-        m.Name +
-        "」？\n" +
-        p.slice(0, p.lastIndexOf("/")) +
-        "\n整个模组文件夹将移至" +
-        (m.Local ? "游戏根目录" : "额外模组目录（可能影响其他实例）") +
-        "下的 .abyss-trash，可手动恢复。",
+      "删除选中的 " +
+        list.length +
+        " 个未启用模组？\n" +
+        extra +
+        "整个模组文件夹将移至对应的 .abyss-trash，可手动恢复。\n\n" +
+        names.join("\n"),
       "确认删除",
     ))
   )
     return;
-  await api("mods.delete", {
-    Value: p,
-    Hash: mods.value.hash,
-    Name: m.Fingerprint,
-  });
-  delete items.value[p];
-  notify("已移至 .abyss-trash");
+  removingMods.value = true;
+  try {
+    await api("mods.delete", { Fields: fields, Hash: hash });
+    for (const p of list) delete items.value[p];
+    leaveDeleteMode();
+    notify(list.length + " 个模组已移至 .abyss-trash");
+  } finally {
+    removingMods.value = false;
+  }
 }
 async function steam(collection = false) {
   let s = id.value.match(/(?:id=|^)(\d+)/)?.[1];
@@ -1781,8 +1839,13 @@ function cycleTheme() {
           </section>
           <section class="pad" v-show="modsSection === 0">
             <div class="bar">
-              <h3>加载顺序 · {{ enabled.length }} 已启用</h3>
+              <h3 v-if="deletingMods">清理未启用模组</h3>
+              <h3 v-else>加载顺序 · {{ enabled.length }} 已启用</h3>
+              <button v-if="deletingMods" @click="leaveDeleteMode">
+                退出批量删除
+              </button>
               <button
+                v-else
                 class="primary"
                 :disabled="running || !!live.busy || !mods.hash"
                 @click="safe(saveMods)"
@@ -1802,12 +1865,13 @@ function cycleTheme() {
               </button>
             </div>
             <div class="row">
-              <select v-model="filterMods">
+              <select v-if="!deletingMods" v-model="filterMods">
                 <option value="all">全部模组</option>
                 <option value="enabled">已启用</option>
                 <option value="off">未启用</option>
                 <option value="updates">有更新</option></select
               ><input placeholder="查找模组" v-model="modSearch" /><button
+                v-if="!deletingMods"
                 @click="
                   exportFile(
                     enabled.map((k) => ({
@@ -1819,7 +1883,7 @@ function cycleTheme() {
                 "
               >
                 导出预设</button
-              ><label class="btn"
+              ><label v-if="!deletingMods" class="btn"
                 >导入预设<input
                   hidden
                   type="file"
@@ -1827,25 +1891,56 @@ function cycleTheme() {
                   @change="safe(() => preset($event))"
               /></label>
               <button
-                v-if="workshopIDs.length"
-                :disabled="checking || !!live.busy"
-                @click="checkMods"
+                v-if="!deletingMods"
+                :disabled="running || !!live.busy || !deletable.length"
+                @click="deletingMods = true"
               >
-                {{ checking ? "检查中…" : "检查更新" }}
+                批量删除
+              </button>
+              <button
+                v-if="!deletingMods"
+                :disabled="
+                  checking || !!live.busy || !workshopIDs.length || !connected
+                "
+                @click="safe(checkMods)"
+                :title="
+                  workshopIDs.length
+                    ? '跳过缓存，立即逐个查询工坊版本'
+                    : '没有带有效工坊 ID 的本地模组'
+                "
+              >
+                <RefreshCw />{{ checking ? "检查中…" : "立即检查更新" }}
               </button>
             </div>
-            <div v-if="workshopIDs.length" class="notice">
+            <div
+              v-if="workshopIDs.length && !deletingMods"
+              class="notice workshop-notice"
+            >
               <div class="push">
                 <strong>{{
-                  checking ? "正在检查工坊" : "本地可更新 · " + outdated.length
+                  checking
+                    ? "正在逐个检查工坊 · " +
+                      (checkStatus.Done || 0) +
+                      " / " +
+                      (checkStatus.Total || workshopIDs.length)
+                    : "本地可更新 · " + outdated.length
                 }}</strong>
-                <small
-                  >每 30 分钟自动检查
-                  {{ checkedAt && " · 上次 " + checkedAt }}</small
-                >
+                <small>后台每 30 分钟自动复查，关闭网页后仍会运行。</small>
+                <small v-if="workshop.checkedAt || workshop.nextAt">
+                  {{
+                    workshop.checkedAt
+                      ? "上次完成 " + time(workshop.checkedAt)
+                      : "尚无完整检查结果"
+                  }}
+                  {{
+                    workshop.nextAt && !checking
+                      ? " · 下次 " + time(workshop.nextAt)
+                      : ""
+                  }}
+                </small>
                 <div v-if="checkError" class="warn">{{ checkError }}</div>
                 <small v-else
-                  >旧包缺少安装记录时，文件时间仅用于提示。更新时会再次核对版本。</small
+                  >更新时复用有效缓存，过期后逐个核验。旧包缺少安装记录时，文件时间仅用于提示。</small
                 >
               </div>
               <button
@@ -1863,8 +1958,39 @@ function cycleTheme() {
                 更新这些模组
               </button>
             </div>
+            <div v-if="deletingMods" class="notice warn delete-bar">
+              <div class="push">
+                <strong
+                  >批量删除 · 已选 {{ toDelete.length }} /
+                  {{ deletable.length }}</strong
+                ><small
+                  >只列出当前筛选中已保存为未启用的模组。勾选不会改变加载顺序。</small
+                >
+              </div>
+              <button
+                @click="
+                  selectedForDelete =
+                    toDelete.length === deletable.length ? [] : [...deletable]
+                "
+              >
+                {{
+                  toDelete.length === deletable.length && deletable.length
+                    ? "取消全选"
+                    : "全选当前结果"
+                }}
+              </button>
+              <button
+                class="danger"
+                :disabled="
+                  !toDelete.length || removingMods || running || !!live.busy
+                "
+                @click="safe(() => deleteMods(toDelete))"
+              >
+                删除所选（{{ toDelete.length }}）
+              </button>
+            </div>
             <div
-              v-for="p in modsList"
+              v-for="p in deletingMods ? deletable : modsList"
               class="line modrow"
               :key="p"
               :draggable="enabled.includes(p)"
@@ -1872,7 +1998,16 @@ function cycleTheme() {
               @dragover.prevent
               @drop.prevent="dropAt(p)"
             >
-              <GripVertical class="handle" v-if="enabled.includes(p)" /><input
+              <GripVertical class="handle" v-if="enabled.includes(p)" />
+              <input
+                v-if="deletingMods"
+                type="checkbox"
+                v-model="selectedForDelete"
+                :value="p"
+                :aria-label="'选择删除 ' + items[p].Name"
+              />
+              <input
+                v-else
                 type="checkbox"
                 :aria-label="items[p].Name"
                 :checked="enabled.includes(p)"
@@ -1894,9 +2029,10 @@ function cycleTheme() {
                   v-if="items[p].ID && items[p].Present"
                   :class="{ warn: modState(items[p]).includes('有更新') }"
                 >
-                  {{ modState(items[p])
+                  {{ checkError && details[items[p].ID] ? "缓存 · " : ""
+                  }}{{ modState(items[p])
                   }}{{
-                    details[items[p].ID]
+                    details[items[p].ID] > 0
                       ? " · 工坊 " + time(details[items[p].ID])
                       : ""
                   }}
@@ -1905,11 +2041,12 @@ function cycleTheme() {
               </div>
               <button
                 v-if="
+                  !deletingMods &&
                   items[p].Local &&
-                  details[items[p].ID] &&
+                  details[items[p].ID] > 0 &&
                   modState(items[p]) !== '已是最新'
                 "
-                :disabled="running || !!live.busy"
+                :disabled="running || !!live.busy || checking"
                 @click="
                   safe(() =>
                     batch('workshop', [items[p].ID], !items[p].Installed),
@@ -1919,7 +2056,7 @@ function cycleTheme() {
                 {{ items[p].Installed ? "更新" : "核验" }}
               </button>
               <button
-                v-if="items[p].Present && !enabled.includes(p)"
+                v-if="!deletingMods && items[p].Present && !enabled.includes(p)"
                 class="danger"
                 :disabled="running || !!live.busy || savedEnabled.includes(p)"
                 :title="
@@ -1927,7 +2064,7 @@ function cycleTheme() {
                     ? '请先保存取消启用的修改'
                     : '删除本地副本'
                 "
-                @click="safe(() => deleteMod(p))"
+                @click="safe(() => deleteMods([p]))"
               >
                 删除
               </button>
@@ -1946,62 +2083,27 @@ function cycleTheme() {
                   <ArrowDown /></button
               ></template>
             </div>
-            <p v-if="!modsList.length">
+            <p v-if="deletingMods && !deletable.length">
+              当前筛选中没有可删除的模组。请先取消启用并保存顺序。
+            </p>
+            <p v-else-if="!modsList.length">
               未发现匹配的模组，请核对 config_player.xml 与模组目录。
             </p>
           </section></template
         >
-        <section v-if="page === 5" class="pad">
-          <div class="bar">
-            <h3>战役文件</h3>
-            <button
-              class="primary"
-              :disabled="running"
-              @click="
-                safe(async () => {
-                  await act('backup');
-                  await refresh();
-                })
-              "
-            >
-              立即备份
-            </button>
-          </div>
-          <p>
-            仅备份指定目录的 .save 文件。恢复会先备份现有存档，再覆盖同名文件。
-          </p>
-          <div class="line" v-for="f in saves.files">
-            <span class="push"
-              >{{ f.name }} · {{ Math.ceil(f.size / 1024) }} KB</span
-            >{{ time(f.time)
-            }}<a :href="'/api/download?name=' + encodeURIComponent(f.name)"
-              ><Download
-            /></a>
-          </div>
-          <p v-if="!saves.files?.length" class="empty">
-            当前目录没有可用的战役存档
-          </p>
-          <h3>备份记录</h3>
-          <p v-if="!saves.backups?.length" class="empty">
-            暂无备份，停服后可创建存档快照。
-          </p>
-          <div class="line" v-for="n in saves.backups">
-            <span class="push">{{ n }}</span><a
-              :href="'/api/download?name=' + encodeURIComponent(n)"
-              ><Download /></a
-            ><button
-              :disabled="running"
-              @click="
-                safe(async () => {
-                  await act('restore', { Name: n }, '恢复 ' + n + '？');
-                  await refresh();
-                })
-              "
-            >
-              恢复
-            </button>
-          </div>
-        </section>
+        <Campaigns
+          v-if="page === 5 && saves.root && !failure"
+          :data="saves"
+          :demo="session.demo"
+          :connected="connected"
+          :busy="!!live.busy"
+          :running="!!running || !!live.retry"
+          :status="live.saveWatch"
+          :ask="ask"
+          @loaded="saves = $event"
+          @message="notify"
+          @dirty="saveOptionsDirty = $event"
+        />
         <template v-if="page === 6"
           ><div class="tabs">
             <button :class="{ active: !logsSection }" @click="go(6)">

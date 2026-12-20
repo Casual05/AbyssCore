@@ -585,7 +585,7 @@ func snapshot(last int64) J {
 	if len(logs) > 0 {
 		last = logs[len(logs)-1].ID
 	}
-	return J{"ep": a.ep, "perf": perf, "logBytes": a.logBytes, "progress": a.progress, "state": state, "inputFailed": g.inputFailed, "pid": pid, "up": up, "cpu": g.cpu, "mem": g.mem, "players": maps.Clone(g.players), "logs": logs, "last": last, "busy": a.busy, "retry": max(0, int(time.Until(g.next).Seconds()))}
+	return J{"saveWatch": campaignStatus(), "workshop": workshopProgress(), "ep": a.ep, "perf": perf, "logBytes": a.logBytes, "progress": a.progress, "state": state, "inputFailed": g.inputFailed, "pid": pid, "up": up, "cpu": g.cpu, "mem": g.mem, "players": maps.Clone(g.players), "logs": logs, "last": last, "busy": a.busy, "retry": max(0, int(time.Until(g.next).Seconds()))}
 }
 func schedule() {
 	a.Lock()
@@ -598,6 +598,7 @@ func schedule() {
 	prev := ""
 	for t := range time.Tick(2 * time.Second) {
 		a.Lock()
+		checkWorkshop(t, false)
 		g := &a.game
 		if g.proc != nil {
 			cpu, _ := g.proc.Percent(0)

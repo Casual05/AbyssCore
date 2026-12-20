@@ -105,60 +105,112 @@ func deleteMod(q Request) error {
 	if !idle() {
 		return locked
 	}
-	v, e := mods(Request{})
-	if e != nil {
-		return e
+	selected := q.Fields
+	if q.Value != "" {
+		if len(selected) != 0 {
+			return errInvalid
+		}
+		selected = map[string]string{q.Value: q.Name}
 	}
-	view := v.(J)
-	m := view["items"].(map[string]*Mod)[q.Value]
-	if m == nil || !m.Present || q.Hash != view["hash"] || q.Name == "" || m.Fingerprint != q.Name {
-		return errors.New("模组或配置已变化，请刷新后重试")
-	}
-	src := filepath.Dir(m.Path)
-	base := localMods()
-	if !m.Local {
-		base = a.c.Mods
-	}
-	if base == "" || !strings.EqualFold(filepath.Dir(src), base) || reparse(base) || reparse(src) || reparse(m.Path) {
+	if len(selected) == 0 {
 		return errInvalid
 	}
+	v, err := mods(Request{})
+	if err != nil {
+		return err
+	}
+	view := v.(J)
+	items := view["items"].(map[string]*Mod)
 	d, h, e := xmlFile("config_player.xml")
 	if e != nil {
 		return e
 	}
-	if h != q.Hash {
+	if h != q.Hash || h != view["hash"] {
 		return errors.New("启用配置已变化，请刷新")
 	}
-	for _, path := range view["order"].([]string) {
-		if strings.EqualFold(m.Path, path) {
-			return errors.New("启用中的模组不能删除")
-		}
-	}
+	type move struct{ source, dest, manifest, fp string }
+	plan := make([]move, 0, len(selected))
+	var inUse []string
+	var active []os.FileInfo
 	for _, el := range d.FindElements("//*[@path]") {
 		p := attr(el, "path")
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(a.c.Root, p)
 		}
-		if rel, e := filepath.Rel(src, p); e == nil && filepath.IsLocal(rel) {
-			return errors.New("仍在使用，请先取消启用并保存加载顺序")
-		}
-		x, ex := os.Stat(p)
-		y, ey := os.Stat(m.Path)
-		if ex == nil && ey == nil && os.SameFile(x, y) {
-			return errors.New("该模组仍在使用")
+		inUse = append(inUse, p)
+		if f, err := os.Stat(p); err == nil {
+			active = append(active, f)
 		}
 	}
-	trash := filepath.Join(a.c.Root, ".abyss-trash")
-	if !m.Local {
-		trash = filepath.Join(base, ".abyss-trash")
+	// Preflight the complete batch. An invalid entry must not cause a partial deletion.
+	for path, fp := range selected {
+		m := items[path]
+		if m == nil || !m.Present || fp == "" || m.Fingerprint != fp {
+			return errors.New("模组已变化，请刷新后重试")
+		}
+		src := filepath.Dir(m.Path)
+		base := localMods()
+		trash := filepath.Join(a.c.Root, ".abyss-trash")
+		if !m.Local {
+			base = a.c.Mods
+			trash = filepath.Join(base, ".abyss-trash")
+		}
+		if base == "" || !strings.EqualFold(filepath.Dir(src), base) || reparse(base) || reparse(src) || reparse(m.Path) || strings.EqualFold(filepath.Base(src), ".abyss-trash") {
+			return errInvalid
+		}
+		for _, p := range view["order"].([]string) {
+			if strings.EqualFold(p, m.Path) {
+				return errors.New("启用中的模组不能删除 · " + m.Name)
+			}
+		}
+		for _, p := range inUse {
+			if rel, err := filepath.Rel(src, p); err == nil && filepath.IsLocal(rel) {
+				return errors.New("请先取消启用并保存加载顺序 · " + m.Name)
+			}
+		}
+		y, err := os.Stat(m.Path)
+		if err != nil {
+			return err
+		}
+		for _, x := range active {
+			if os.SameFile(x, y) {
+				return errors.New("该模组仍在使用 · " + m.Name)
+			}
+		}
+		plan = append(plan, move{src, filepath.Join(trash, stamp()+"-"+filepath.Base(src)), m.Path, fp})
 	}
-	if e = os.MkdirAll(trash, 0700); e != nil {
-		return e
+	for _, m := range plan {
+		dir := filepath.Dir(m.dest)
+		if e = os.MkdirAll(dir, 0700); e != nil {
+			return e
+		}
+		if reparse(dir) {
+			return errInvalid
+		}
 	}
-	if reparse(trash) {
-		return errInvalid
+	if _, latest, e := xmlFile("config_player.xml"); e != nil || latest != h {
+		return errors.New("启用配置已变化，请刷新")
 	}
-	return os.Rename(src, filepath.Join(trash, stamp()+"-"+filepath.Base(src)))
+	for i, m := range plan {
+		if reparse(m.source) || reparse(m.manifest) || modFingerprint(m.manifest) != m.fp {
+			e = errors.New("模组已变化，请刷新后重试")
+		} else {
+			e = os.Rename(m.source, m.dest)
+		}
+		if e != nil {
+			var back error
+			for j := i - 1; j >= 0; j-- {
+				if err := os.Rename(plan[j].dest, plan[j].source); err != nil {
+					back = errors.Join(back, err)
+				}
+			}
+			if back != nil {
+				return fmt.Errorf("删除失败，部分目录未能移回，请检查 .abyss-trash · %v · %v", e, back)
+			}
+			return e
+		}
+	}
+	return nil
 }
 
 func fetchWorkshop(ids []string) ([]WorkshopItem, error) {
@@ -387,25 +439,6 @@ func maintainMods(c Config, q Request, run steamRunner, fetch func([]string) ([]
 		}
 	}
 	times := cacheTimes(cache)
-	remote := map[string]int64{}
-	if q.Op == "workshop" {
-		for i := 0; i < len(q.Order); i += 100 {
-			publish(fmt.Sprintf("检查工坊版本 %d/%d", i, len(q.Order)))
-			rows, e := fetch(q.Order[i:min(i+100, len(q.Order))])
-			if e != nil {
-				break
-			}
-			for _, r := range rows {
-				if r.Result == 1 && r.Consumer_app_id == 602960 && r.Time_updated > 0 {
-					remote[r.Publishedfileid] = r.Time_updated
-				} else {
-					remote[r.Publishedfileid] = -1
-				}
-			}
-		}
-	}
-	publish("比对本地与缓存")
-	need := []string{}
 	install := func(id, base string, ts int64) {
 		skip, e := installPackage(root, targets[id], filepath.Join(base, id), filepath.Join(backups, id), id, ts)
 		finish(id, skip, e)
@@ -444,16 +477,22 @@ func maintainMods(c Config, q Request, run steamRunner, fetch func([]string) ([]
 			install(id, cache, cached)
 			continue
 		}
-		ts := remote[id]
+		publish(fmt.Sprintf("检查工坊版本 %d/%d", progress.Done+1, progress.Total))
+		rows, lookupErr := fetch([]string{id})
+		if lookupErr != nil {
+			finish(id, false, fmt.Errorf("版本未确认，已跳过 · %w", lookupErr))
+			continue
+		}
+		if len(rows) != 1 || rows[0].Publishedfileid != id {
+			finish(id, false, errors.New("工坊未返回对应条目，已跳过"))
+			continue
+		}
+		ts := workshopTime(rows[0])
 		if ts < 0 {
 			finish(id, false, errors.New("工坊项目不可用或不属于潜渊症"))
 			continue
 		}
 		if exists {
-			if ts == 0 {
-				finish(id, false, errors.New("未能查询工坊版本，已保留原包"))
-				continue
-			}
 			_, installed, e := manifest(dst, id)
 			if e != nil {
 				finish(id, false, e)
@@ -482,48 +521,33 @@ func maintainMods(c Config, q Request, run steamRunner, fetch func([]string) ([]
 			install(id, cache, ts)
 			continue
 		}
-		need = append(need, id)
-	}
-	for i := 0; i < len(need); i += 32 {
-		batch := need[i:min(i+32, len(need))]
-		args := []string{"+login", "anonymous"}
-		for _, id := range batch {
-			args = append(args, "+workshop_download_item", "602960", id)
-		}
-		results := map[string]bool{}
-		publish(fmt.Sprintf("SteamCMD 下载 %d/%d", i, len(need)))
-		err := run(func(l string) {
-			m := itemResult.FindStringSubmatch(l)
-			if m == nil || !slices.Contains(batch, m[2]) {
+		// Finish a single SteamCMD download, verify it and install it before querying the next mod.
+		publish(fmt.Sprintf("SteamCMD 下载 %d/%d", progress.Done+1, progress.Total))
+		success := false
+		err = run(func(line string) {
+			m := itemResult.FindStringSubmatch(line)
+			if m == nil || m[2] != id {
 				return
 			}
-			results[m[2]] = strings.HasPrefix(strings.ToLower(m[1]), "success")
-			progress.PendingInstall = len(results)
-			publish(fmt.Sprintf("SteamCMD 下载 %d/%d", i+len(results), len(need)))
-		}, append(args, "+quit")...)
-		publish("校验与安装")
-		acf := cacheTimes(steamCache)
-		for _, id := range batch {
-			if _, seen := results[id]; seen {
-				progress.PendingInstall--
+			success = strings.HasPrefix(strings.ToLower(m[1]), "success")
+			if success {
+				progress.PendingInstall = 1
+				publish("校验与安装")
 			}
-			if !results[id] {
-				e := errors.New("SteamCMD 未确认下载成功")
-				if err != nil {
-					e = fmt.Errorf("下载失败 · %w", err)
-				}
-				finish(id, false, e)
-				continue
+		}, "+login", "anonymous", "+workshop_download_item", "602960", id, "+quit")
+		progress.PendingInstall = 0
+		if !success || err != nil {
+			if err == nil {
+				err = errors.New("SteamCMD 未确认下载成功")
 			}
-			ts := remote[id]
-			if acf[id] > 0 && acf[id] < ts {
-				finish(id, false, errors.New("Steam 缓存版本落后，已保留原包"))
-				continue
-			}
-			if ts == 0 {
-				ts = acf[id]
-			}
-			install(id, steamCache, ts)
+			finish(id, false, fmt.Errorf("下载失败 · %w", err))
+			continue
 		}
+		acf := cacheTimes(steamCache)
+		if acf[id] > 0 && acf[id] < ts {
+			finish(id, false, errors.New("Steam 缓存版本落后，已保留原包"))
+			continue
+		}
+		install(id, steamCache, ts)
 	}
 }
