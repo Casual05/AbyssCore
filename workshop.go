@@ -44,7 +44,7 @@ type workshopStatus struct {
 }
 
 func workshopKey(c Config) string {
-	return "workshop-check-" + digest([]byte(strings.ToLower(filepath.Clean(c.Root)+"\x00"+filepath.Clean(c.Mods))))
+	return "workshop-check-" + digest([]byte(pathKey(filepath.Clean(c.Root)+"\x00"+filepath.Clean(c.Mods))))
 }
 func currentWorkshop() *workshopState {
 	key := workshopKey(a.c)
@@ -80,8 +80,11 @@ func workshopIDs(c Config) ([]string, error) {
 	seen := map[string]bool{}
 	var ids []string
 	for i, dir := range []string{filepath.Join(c.Root, "LocalMods"), c.Mods} {
-		if dir == "" || i > 0 && strings.EqualFold(dir, filepath.Join(c.Root, "LocalMods")) {
+		if dir == "" || i > 0 && samePath(dir, filepath.Join(c.Root, "LocalMods")) {
 			continue
+		}
+		if err := checkNewPath(dir); err != nil {
+			return nil, err
 		}
 		entries, err := os.ReadDir(dir)
 		if os.IsNotExist(err) {
@@ -96,7 +99,7 @@ func workshopIDs(c Config) ([]string, error) {
 			}
 			p := filepath.Join(dir, d.Name(), "filelist.xml")
 			doc := etree.NewDocument()
-			if doc.ReadFromFile(p) != nil || doc.Root() == nil || !strings.EqualFold(doc.Root().Tag, "contentpackage") || strings.EqualFold(attr(doc.Root(), "corepackage"), "true") {
+			if reparse(p) || doc.ReadFromFile(p) != nil || doc.Root() == nil || !strings.EqualFold(doc.Root().Tag, "contentpackage") || strings.EqualFold(attr(doc.Root(), "corepackage"), "true") {
 				continue
 			}
 			id := folderID(d.Name())

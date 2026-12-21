@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -97,7 +96,7 @@ func epAction(q Request) (any, error) {
 		}
 		a.Lock()
 		defer a.Unlock()
-		if strings.EqualFold(root, a.c.Root) {
+		if samePath(root, a.c.Root) {
 			a.ep = s
 		}
 		a.busy = ""
@@ -118,7 +117,7 @@ func runEP(q Request, s *epStatus, progress func(string)) error {
 		if e != nil || b.ID != q.Name {
 			return errors.New("无法确认备份")
 		}
-		if external() {
+		if externalAt(s.Root, filepath.Join(s.Root, serverName)) {
 			return locked
 		}
 		if !b.Pending && s.Local != b.Version {
@@ -138,7 +137,7 @@ func runEP(q Request, s *epStatus, progress func(string)) error {
 		}
 		return errors.New("无法确认本地版本，请检查根目录下的 DedicatedServer.dll")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(a.shutdown, 2*time.Minute)
 	defer cancel()
 	progress("查询 GitHub Release")
 	s.Hash, e = epReleaseDigest(ctx)
@@ -148,7 +147,7 @@ func runEP(q Request, s *epStatus, progress func(string)) error {
 	if q.Hash != "" && q.Hash != s.Hash {
 		return errors.New("GitHub 发布已变化，请重新检查版本")
 	}
-	progress("下载并核验 Windows x64 标准包")
+	progress("下载并核验 " + platformName + " x64 标准包")
 	data, e := epArchive(ctx, s.Hash)
 	if e != nil {
 		return e
@@ -179,7 +178,7 @@ func runEP(q Request, s *epStatus, progress func(string)) error {
 		return errInvalid
 	}
 	progress("备份、安装并校验文件")
-	if external() {
+	if externalAt(s.Root, filepath.Join(s.Root, serverName)) {
 		return locked
 	}
 	b, e := installEP(r, pkg, s.Hash, epWrite)

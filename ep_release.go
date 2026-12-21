@@ -16,13 +16,10 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unsafe"
-
-	"golang.org/x/sys/windows"
 )
 
 const (
-	epAsset       = "BarotraumaEP-windows-Server-x64.tar.gz"
+	epAsset       = "BarotraumaEP-" + epPlatform + "-Server-x64.tar.gz"
 	epBase        = "https://github.com/NotAlwaysTrue/BarotraumaEP/releases/"
 	epDownload    = epBase + "download/Release/" + epAsset
 	epAPI         = "https://api.github.com/repos/NotAlwaysTrue/BarotraumaEP/releases/tags/Release"
@@ -135,7 +132,7 @@ func epReleaseDigest(ctx context.Context) (string, error) {
 	if hash := epPageDigest(string(b)); hash != "" {
 		return hash, nil
 	}
-	return "", errors.New("GitHub 未提供指定 Windows Server x64 标准包的 SHA-256，已中止")
+	return "", errors.New("GitHub 未提供指定 " + platformName + " Server x64 标准包的 SHA-256，已中止")
 }
 
 func epArchive(ctx context.Context, hash string) ([]byte, error) {
@@ -155,27 +152,6 @@ func epArchive(ctx context.Context, hash string) ([]byte, error) {
 	// The cache is optional and never used without a fresh digest.
 	_ = atomicWrite(cache, b)
 	return b, nil
-}
-
-// GetFileVersionInfo reads the Windows VERSIONINFO resource without
-// loading or executing the managed assembly.
-func epVersion(path string) (string, error) {
-	invalid := errors.New("无法读取 DedicatedServer.dll 的四段文件版本")
-	n, e := windows.GetFileVersionInfoSize(path, nil)
-	if e != nil || n == 0 || n > 4<<20 {
-		return "", invalid
-	}
-	buf := make([]byte, n)
-	if windows.GetFileVersionInfo(path, 0, n, unsafe.Pointer(&buf[0])) != nil {
-		return "", invalid
-	}
-	var info *windows.VS_FIXEDFILEINFO
-	var size uint32
-	if windows.VerQueryValue(unsafe.Pointer(&buf[0]), "\\", unsafe.Pointer(&info), &size) != nil || info == nil || size < uint32(unsafe.Sizeof(*info)) || info.Signature != 0xFEEF04BD || info.FileVersionMS == 0 {
-		return "", invalid
-	}
-	hi, lo := info.FileVersionMS, info.FileVersionLS
-	return fmt.Sprintf("%d.%d.%d.%d", hi>>16, hi&65535, lo>>16, lo&65535), nil
 }
 
 var epAllowed = map[string]bool{
@@ -229,6 +205,9 @@ func readEP(data []byte) (epPackage, error) {
 	if len(pkg.Files) != len(epAllowed) {
 		return pkg, errors.New("标准服务端补丁文件不完整")
 	}
+	if e = checkPlatformPackage(pkg.Files); e != nil {
+		return pkg, e
+	}
 	dir, e := os.MkdirTemp("data", "ep-inspect-")
 	if e != nil {
 		return pkg, e
@@ -245,7 +224,7 @@ func readEP(data []byte) (epPackage, error) {
 		RuntimeTarget struct{ Name string }
 		Targets       map[string]map[string]json.RawMessage
 	}
-	if e = json.Unmarshal(pkg.Files[epDeps], &deps); e != nil || !strings.HasSuffix(deps.RuntimeTarget.Name, "/win-x64") || deps.Targets[deps.RuntimeTarget.Name]["DedicatedServer/"+pkg.Version] == nil {
+	if e = json.Unmarshal(pkg.Files[epDeps], &deps); e != nil || !strings.HasSuffix(deps.RuntimeTarget.Name, "/"+epRID) || deps.Targets[deps.RuntimeTarget.Name]["DedicatedServer/"+pkg.Version] == nil {
 		return pkg, errors.New("补丁平台或依赖清单与 DLL 版本不符")
 	}
 	return pkg, nil

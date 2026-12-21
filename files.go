@@ -50,6 +50,7 @@ func demoFiles() {
 	a.c.Mods = ""
 	a.c.Workshop = ""
 	a.c.Logs = ""
+	a.c.DataHome, a.c.ConfigDir, a.c.SteamLibrary = "", "", ""
 	a.c.Steam = ""
 	a.c.Exe = ""
 	for name, body := range map[string]string{
@@ -96,7 +97,7 @@ func xmlFile(name string) (*etree.Document, string, error) {
 	if a.c.Root == "" {
 		return d, "", errors.New("请先设置服务端根目录")
 	}
-	b, e := os.ReadFile(filepath.Join(a.c.Root, name))
+	b, e := readConfigFile(a.c, name)
 	if e != nil {
 		return d, "", e
 	}
@@ -109,8 +110,8 @@ func commit(name string, d *etree.Document, h string) error {
 	if !idle() {
 		return locked
 	}
-	p := filepath.Join(a.c.Root, name)
-	b, e := os.ReadFile(p)
+	p := configPath(a.c, name)
+	b, e := readConfigFile(a.c, name)
 	if e != nil {
 		return e
 	}
@@ -130,6 +131,7 @@ func commit(name string, d *etree.Document, h string) error {
 	return atomicWrite(p, out)
 }
 func readSecret() {
+	a.game.secret = ""
 	d, _, e := xmlFile("serversettings.xml")
 	if e == nil {
 		for _, v := range d.Root().Attr {
@@ -227,8 +229,11 @@ func mods(q Request) (any, error) {
 	order := []string{}
 	seen := map[string]string{}
 	for ix, root := range []string{localMods(), a.c.Mods} {
-		if root == "" || ix > 0 && strings.EqualFold(root, localMods()) {
+		if root == "" || ix > 0 && samePath(root, localMods()) {
 			continue
+		}
+		if err := checkNewPath(root); err != nil {
+			return nil, err
 		}
 		dirs, _ := os.ReadDir(root)
 		for _, dir := range dirs {
@@ -237,7 +242,7 @@ func mods(q Request) (any, error) {
 			}
 			p := filepath.Join(root, dir.Name(), "filelist.xml")
 			doc := etree.NewDocument()
-			if doc.ReadFromFile(p) != nil || doc.Root() == nil || !strings.EqualFold(doc.Root().Tag, "contentpackage") {
+			if reparse(p) || doc.ReadFromFile(p) != nil || doc.Root() == nil || !strings.EqualFold(doc.Root().Tag, "contentpackage") {
 				continue
 			}
 			el := doc.Root()
@@ -245,7 +250,7 @@ func mods(q Request) (any, error) {
 				continue
 			}
 			id := attr(el, "steamworkshopid")
-			m := &Mod{Name: attr(el, "name"), ID: id, Version: attr(el, "modversion"), Path: filepath.ToSlash(p), Present: true, Local: strings.EqualFold(root, localMods()), Warnings: []string{}}
+			m := &Mod{Name: attr(el, "name"), ID: id, Version: attr(el, "modversion"), Path: filepath.ToSlash(p), Present: true, Local: samePath(root, localMods()), Warnings: []string{}}
 			if st, e := os.Stat(p); e == nil {
 				m.Modified = st.ModTime().Unix()
 			}
@@ -287,7 +292,7 @@ func mods(q Request) (any, error) {
 		}
 		p = filepath.ToSlash(filepath.Clean(p))
 		for key := range items {
-			if strings.EqualFold(key, p) {
+			if samePath(key, p) {
 				p = key
 				break
 			}
@@ -361,7 +366,7 @@ func upload(w http.ResponseWriter, r *http.Request) error {
 	root := localMods()
 	a.Unlock()
 	defer func() { a.Lock(); a.busy = "" }()
-	if e := os.MkdirAll(root, 0700); e != nil {
+	if e := makePrivateDir(root); e != nil {
 		return e
 	}
 	dir, e := os.MkdirTemp(root, ".incoming-")
@@ -409,7 +414,7 @@ func unzip(p, dir string) error {
 		return errInvalid
 	}
 	for _, v := range z.File {
-		if !filepath.IsLocal(v.Name) || strings.Contains(v.Name, ":") || v.Mode()&os.ModeSymlink != 0 || v.UncompressedSize64 > 1<<30 {
+		if !filepath.IsLocal(v.Name) || strings.ContainsAny(v.Name, ":\\") || v.Mode()&os.ModeSymlink != 0 || v.UncompressedSize64 > 1<<30 {
 			return errInvalid
 		}
 		size += v.UncompressedSize64

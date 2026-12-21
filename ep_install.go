@@ -22,7 +22,7 @@ type epBackup struct {
 const epBackupDir = ".abyss-ep-backups"
 
 func epKey(root string) string {
-	return "ep-backup-" + digest([]byte(strings.ToLower(filepath.Clean(root))))
+	return "ep-backup-" + digest([]byte(pathKey(filepath.Clean(root))))
 }
 func lastEP(root string) (epBackup, error) {
 	var b epBackup
@@ -41,10 +41,10 @@ func epGuard(root string) error {
 }
 
 func epTarget(c Config) (string, error) {
-	if !filepath.IsAbs(c.Root) || !isExe(filepath.Join(c.Root, "DedicatedServer.exe"), "DedicatedServer.exe") {
+	if !filepath.IsAbs(c.Root) || !isExe(filepath.Join(c.Root, serverName), serverName) {
 		return "", errors.New("请先保存有效的游戏服务端根目录")
 	}
-	if c.Exe != "" && !strings.EqualFold(filepath.Clean(c.Exe), filepath.Join(c.Root, "DedicatedServer.exe")) {
+	if c.Exe != "" && !samePath(filepath.Clean(c.Exe), filepath.Join(c.Root, serverName)) {
 		return "", errors.New("自定义启动程序不在游戏根目录，请先确认并切换到根目录启动器")
 	}
 	return c.Root, nil
@@ -273,7 +273,7 @@ func installEP(r *os.Root, p epPackage, hash string, write func(*os.Root, string
 	if e = epWrite(r, filepath.Join(dir, "manifest.json"), raw); e != nil {
 		return b, e
 	}
-	if external() {
+	if externalAt(root, filepath.Join(root, serverName)) {
 		return b, locked
 	}
 	old, e := lastEP(root)

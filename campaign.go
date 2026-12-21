@@ -51,7 +51,7 @@ func validStem(name string) bool {
 	return single(name) && !strings.HasPrefix(name, ".") && strings.TrimRight(name, ". ") == name
 }
 func saveStem(n string) string {
-	if len(n) <= 5 || !strings.EqualFold(n[len(n)-5:], ".save") || !validStem(n[:len(n)-5]) {
+	if len(n) <= 5 || !samePath(n[len(n)-5:], ".save") || !validStem(n[:len(n)-5]) {
 		return ""
 	}
 	return n[:len(n)-5]
@@ -73,10 +73,10 @@ func scanCampaigns(c Config) ([]campaignFile, error) {
 	entries := map[string]os.DirEntry{}
 	for _, d := range dirs {
 		name := d.Name()
-		if saveStem(name) == "" && !strings.HasSuffix(strings.ToLower(name), strings.ToLower(characterSuffix)) {
+		if saveStem(name) == "" && !strings.HasSuffix(pathKey(name), pathKey(characterSuffix)) {
 			continue
 		}
-		key := strings.ToLower(name)
+		key := pathKey(name)
 		if entries[key] != nil {
 			return nil, errors.New("存在仅大小写不同的存档文件，请检查 " + name)
 		}
@@ -90,7 +90,7 @@ func scanCampaigns(c Config) ([]campaignFile, error) {
 		}
 		f := campaignFile{Name: d.Name()}
 		sig := c.Saves
-		for i, de := range []os.DirEntry{d, entries[strings.ToLower(stem+characterSuffix)]} {
+		for i, de := range []os.DirEntry{d, entries[pathKey(stem+characterSuffix)]} {
 			if de == nil {
 				continue
 			}
@@ -149,8 +149,11 @@ func archivePath(c Config, name string) (string, string, error) {
 }
 func checkBackupRoot(c Config) error {
 	dir := backupRoot(c)
-	if !filepath.IsAbs(dir) || strings.HasPrefix(dir, "\\") || strings.EqualFold(filepath.Clean(dir), filepath.Clean(c.Saves)) {
+	if !filepath.IsAbs(dir) || strings.HasPrefix(dir, "\\") || samePath(filepath.Clean(dir), filepath.Clean(c.Saves)) {
 		return errors.New("备份目录须为与存档目录不同的本机绝对路径")
+	}
+	if err := checkNewPath(dir); err != nil {
+		return err
 	}
 	if st, e := os.Lstat(dir); e == nil {
 		if !st.IsDir() || reparse(dir) {

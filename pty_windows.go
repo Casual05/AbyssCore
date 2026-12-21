@@ -2,8 +2,10 @@ package main
 
 import (
 	"golang.org/x/sys/windows"
+	"io"
 	"os"
 	"os/exec"
+	"syscall"
 	"unsafe"
 )
 
@@ -88,4 +90,30 @@ func startPTY(cmd *exec.Cmd) (*os.File, *os.File, func() error, error) {
 		}
 		return err
 	}, nil
+}
+
+func launchConsole(cmd *exec.Cmd) (io.WriteCloser, io.ReadCloser, func() error, bool, error) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	input, output, wait, e := startPTY(cmd)
+	if e == nil {
+		return input, output, wait, true, nil
+	}
+	event("系统", "终端不可用，已切换到管道，游戏可能忽略输入 · "+e.Error())
+	in, e := cmd.StdinPipe()
+	if e != nil {
+		return nil, nil, nil, false, e
+	}
+	reader, wr := io.Pipe()
+
+	cmd.Stdout = wr
+	cmd.Stderr = wr
+	cmd.Env = append(cmd.Environ(), "DOTNET_SYSTEM_CONSOLE_ALLOW_ANSI_COLOR_REDIRECTION=1")
+	if e = cmd.Start(); e != nil {
+		in.Close()
+		reader.Close()
+		wr.Close()
+		return nil, nil, nil, false, e
+	}
+	wait = func() error { err := cmd.Wait(); wr.Close(); return err }
+	return in, reader, wait, false, nil
 }

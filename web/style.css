@@ -737,6 +737,15 @@ header button.account svg { color: var(--muted); }
   grid-template-columns: minmax(0,1fr);
 }
 .pad p, .pad h3 { margin: 0; }
+.path-section {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--edge);
+  padding-top: 18px;
+  line-height: 1.6;
+}
+.path-section strong { font-size: 15px; }
+.path-section small { overflow-wrap: anywhere; }
 .grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0,1fr));

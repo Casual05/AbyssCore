@@ -1,17 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
-import { spawn } from "node:child_process";
+import { launchOptions, linux, startPanel, stopPanel } from "./platform";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
-test.use({ launchOptions: { channel: "chrome" }, ignoreHTTPSErrors: true });
+test.use({ launchOptions, ignoreHTTPSErrors: true });
 test("isolated demo lifecycle", async ({ page, request }) => {
   test.setTimeout(100000);
   const home = mkdtempSync(path.resolve(".tools/test-"));
-  const child = spawn(
-    "release/AbyssCore.exe",
-    ["-demo", "-quiet", "-home", home],
-    { windowsHide: true },
-  );
+  const child = startPanel(home, true);
   child.stderr.on("data", (v) => console.error(String(v)));
   const base = "https://127.0.0.1:8844";
   const errors: string[] = [];
@@ -262,17 +258,18 @@ test("isolated demo lifecycle", async ({ page, request }) => {
     await expect(page.getByText(/导入 1 项/)).toBeVisible();
     await nav("面板设置");
     const root = page.getByLabel("服务端根目录", { exact: true });
-    await root.fill("D:\\other\\server");
+    const otherRoot = linux ? "/srv/other/server" : "D:\\other\\server";
+    await root.fill(otherRoot);
     await click("运行策略");
     await click("保存策略");
     await expect(page.locator(".toast")).toContainText("已保存运行策略");
     await click("路径");
-    await expect(root).toHaveValue("D:\\other\\server");
+    await expect(root).toHaveValue(otherRoot);
 
     await click("保存路径");
     await expect
       .poll(async () => (await post("config")).paths.Root)
-      .toBe("D:\\other\\server");
+      .toBe(otherRoot);
     await nav("总览");
     expect((await post("settings")).fields.MaxPlayers).toBe("14");
     expect(
@@ -337,7 +334,7 @@ test("isolated demo lifecycle", async ({ page, request }) => {
     await click("退出登录");
     await expect(page.getByText("管理员登录")).toBeVisible();
   } finally {
-    child.kill();
+    await stopPanel(child);
   }
 });
 
@@ -528,11 +525,7 @@ test("admin workflows in isolated demo", async ({ page, request }) => {
     "LocalMods/Other/filelist.xml",
     '<contentpackage name="模拟艇体" modversion="1.0"/>',
   );
-  const child = spawn(
-    "release/AbyssCore.exe",
-    ["-demo", "-quiet", "-home", home],
-    { windowsHide: true },
-  );
+  const child = startPanel(home, true);
   const base = "https://127.0.0.1:8844";
   const nav = (name: string) =>
     page.locator("nav").getByText(name, { exact: true }).click();
@@ -711,6 +704,6 @@ test("admin workflows in isolated demo", async ({ page, request }) => {
     await expect(page.getByText(/80 MB/)).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
-    child.kill();
+    await stopPanel(child);
   }
 });

@@ -35,7 +35,7 @@ type campaignWatcher struct {
 }
 
 func campaignWatchKey(c Config) string {
-	return "campaign-watch-" + digest([]byte(strings.ToLower(filepath.Clean(c.Saves)+"\x00"+backupRoot(c))))
+	return "campaign-watch-" + digest([]byte(pathKey(filepath.Clean(c.Saves)+"\x00"+backupRoot(c))))
 }
 func campaignStatus() campaignWatchStatus {
 	if a.watcher == nil {
@@ -102,7 +102,7 @@ func watchCampaigns() {
 func pollCampaigns(now time.Time) {
 	a.Lock()
 	c := a.c
-	if !c.AutoBackup || c.Saves == "" || a.busy == "战役存档维护" {
+	if a.closing || !c.AutoBackup || c.Saves == "" || a.busy == "战役存档维护" {
 		a.Unlock()
 		return
 	}
@@ -119,7 +119,7 @@ func pollCampaigns(now time.Time) {
 	files, err := scanCampaigns(c)
 	a.Lock()
 	defer a.Unlock()
-	if w != a.watcher || c.Saves != a.c.Saves || a.busy == "战役存档维护" {
+	if a.closing || w != a.watcher || c.Saves != a.c.Saves || a.busy == "战役存档维护" {
 		return
 	}
 	if err != nil {

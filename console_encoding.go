@@ -6,10 +6,9 @@ import (
 	"io"
 	"regexp"
 	"strings"
-	"unicode/utf16"
 	"unicode/utf8"
 
-	"golang.org/x/sys/windows"
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 var controlSequences = regexp.MustCompile("\x1b(?:\\][^\x07\x1b]*(?:\x07|\x1b\\\\|$)|\\[[0-?]*[ -/]*[@-~]|[ -/]*[@-~])|[\x00-\x08\x0b-\x1f\x7f]")
@@ -55,14 +54,10 @@ func logText(raw string) string {
 	if utf8.ValidString(raw) {
 		return raw
 	}
-	b := []byte(raw)
-	out := make([]uint16, len(b))
-	const strict = 8 // MB_ERR_INVALID_CHARS
-	for _, cp := range []uint32{54936, 936} {
-		n, err := windows.MultiByteToWideChar(cp, strict, &b[0], int32(len(b)), &out[0], int32(len(out)))
-		if err == nil && n > 0 {
-			return string(utf16.Decode(out[:n]))
-		}
+	// GB18030 includes GBK. Keep the original valid UTF-8 fragments when
+	// the input cannot be decoded losslessly as legacy Chinese text.
+	if decoded, err := simplifiedchinese.GB18030.NewDecoder().String(raw); err == nil && !strings.ContainsRune(decoded, utf8.RuneError) {
+		return decoded
 	}
 	return strings.ToValidUTF8(raw, "�")
 }

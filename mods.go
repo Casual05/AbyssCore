@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/beevik/etree"
-	"golang.org/x/sys/windows"
 )
 
 type WorkshopItem struct {
@@ -57,7 +56,7 @@ type modReceipt struct {
 }
 
 func receiptKey(p string) string {
-	return "workshop-" + digest([]byte(strings.ToLower(filepath.Clean(p))))
+	return "workshop-" + digest([]byte(pathKey(filepath.Clean(p))))
 }
 
 func installedTime(p, fp, raw string) int64 {
@@ -88,15 +87,6 @@ func parseInstalled(raw string) int64 {
 		return 0
 	}
 	return t.Unix()
-}
-
-func reparse(p string) bool {
-	u, e := windows.UTF16PtrFromString(p)
-	if e != nil {
-		return true
-	}
-	a, e := windows.GetFileAttributes(u)
-	return e != nil || a&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 // A delete is a same-volume move out of the game's search path. Never
@@ -155,11 +145,11 @@ func deleteMod(q Request) error {
 			base = a.c.Mods
 			trash = filepath.Join(base, ".abyss-trash")
 		}
-		if base == "" || !strings.EqualFold(filepath.Dir(src), base) || reparse(base) || reparse(src) || reparse(m.Path) || strings.EqualFold(filepath.Base(src), ".abyss-trash") {
+		if base == "" || !samePath(filepath.Dir(src), base) || reparse(base) || reparse(src) || reparse(m.Path) || strings.EqualFold(filepath.Base(src), ".abyss-trash") {
 			return errInvalid
 		}
 		for _, p := range view["order"].([]string) {
-			if strings.EqualFold(p, m.Path) {
+			if samePath(p, m.Path) {
 				return errors.New("启用中的模组不能删除 · " + m.Name)
 			}
 		}
@@ -224,7 +214,7 @@ func fetchWorkshop(ids []string) ([]WorkshopItem, error) {
 func manifest(path, id string) (string, int64, error) {
 	p := filepath.Join(path, "filelist.xml")
 	d := etree.NewDocument()
-	if d.ReadFromFile(p) != nil || d.Root() == nil || !strings.EqualFold(d.Root().Tag, "contentpackage") || strings.EqualFold(attr(d.Root(), "corepackage"), "true") {
+	if reparse(p) || d.ReadFromFile(p) != nil || d.Root() == nil || !strings.EqualFold(d.Root().Tag, "contentpackage") || strings.EqualFold(attr(d.Root(), "corepackage"), "true") {
 		return "", 0, errors.New("模组清单无效")
 	}
 	if got := attr(d.Root(), "steamworkshopid"); got != "" && got != "0" && got != id {
@@ -246,7 +236,11 @@ func cacheTimes(root string) map[string]int64 {
 	if filepath.Base(root) != "602960" {
 		return out
 	}
-	f, e := os.Open(filepath.Join(filepath.Dir(filepath.Dir(root)), "appworkshop_602960.acf"))
+	p := filepath.Join(filepath.Dir(filepath.Dir(root)), "appworkshop_602960.acf")
+	if reparse(p) {
+		return out
+	}
+	f, e := os.Open(p)
 	if e != nil {
 		return out
 	}
@@ -307,7 +301,11 @@ func samePackage(src, dst string) bool {
 			return e
 		}
 		defer a.Close()
-		b, e := os.Open(filepath.Join(dst, rel))
+		target := filepath.Join(dst, rel)
+		if st, e := os.Lstat(target); e != nil || !st.Mode().IsRegular() || reparse(target) {
+			return errInvalid
+		}
+		b, e := os.Open(target)
 		if e != nil {
 			return e
 		}
@@ -349,7 +347,12 @@ func installPackage(root, dst, src, bak, id string, ts int64) (bool, error) {
 		return false, e
 	}
 	defer os.RemoveAll(tmp)
-	if e = os.CopyFS(tmp, os.DirFS(src)); e != nil {
+	tree, e := os.OpenRoot(src)
+	if e != nil {
+		return false, e
+	}
+	defer tree.Close()
+	if e = os.CopyFS(tmp, tree.FS()); e != nil {
 		return false, e
 	}
 	if _, _, e = manifest(tmp, id); e != nil {
@@ -369,13 +372,13 @@ func installPackage(root, dst, src, bak, id string, ts int64) (bool, error) {
 }
 
 var itemResult = regexp.MustCompile(`(?i)(success\.\s+downloaded|error!\s+download) item\s+(\d+)\b`)
+var itemLocation = regexp.MustCompile(`(?i)\bto\s+"([^"]+)"`)
 
 type steamRunner func(func(string), ...string) error
 
 func maintainMods(c Config, q Request, run steamRunner, fetch func([]string) ([]WorkshopItem, error)) {
 	root := filepath.Join(c.Root, "LocalMods")
 	cache := workshopPath(c)
-	steamCache := workshopPath(Config{Steam: c.Steam})
 	backups := filepath.Join(c.Root, ".abyss-backups")
 	progress := ModProgress{Total: len(q.Order)}
 	publish := func(phase string) {
@@ -405,7 +408,7 @@ func maintainMods(c Config, q Request, run steamRunner, fetch func([]string) ([]
 		event("工坊", fmt.Sprintf("模组%s完成%d/%d，%d个模组%s失败", operation(q.Op), progress.Done-len(progress.Failed), progress.Total, len(progress.Failed), operation(q.Op)))
 	}()
 	for _, dir := range []string{root, backups} {
-		if e := os.MkdirAll(dir, 0700); e != nil || reparse(dir) {
+		if e := makePrivateDir(dir); e != nil {
 			for _, id := range q.Order {
 				finish(id, false, errors.New("无法安全访问模组或备份目录"))
 			}
@@ -422,7 +425,7 @@ func maintainMods(c Config, q Request, run steamRunner, fetch func([]string) ([]
 		id := folderID(dir.Name())
 		if id == "" {
 			d := etree.NewDocument()
-			if d.ReadFromFile(filepath.Join(path, "filelist.xml")) != nil || d.Root() == nil {
+			if reparse(filepath.Join(path, "filelist.xml")) || d.ReadFromFile(filepath.Join(path, "filelist.xml")) != nil || d.Root() == nil {
 				continue
 			}
 			id = attr(d.Root(), "steamworkshopid")
@@ -469,7 +472,7 @@ func maintainMods(c Config, q Request, run steamRunner, fetch func([]string) ([]
 			continue
 		}
 		src := filepath.Join(cache, id)
-		_, cached, cacheErr := manifest(src, id)
+		before, cached, cacheErr := manifest(src, id)
 		if times[id] > 0 {
 			cached = times[id]
 		}
@@ -524,6 +527,11 @@ func maintainMods(c Config, q Request, run steamRunner, fetch func([]string) ([]
 		// Finish a single SteamCMD download, verify it and install it before querying the next mod.
 		publish(fmt.Sprintf("SteamCMD 下载 %d/%d", progress.Done+1, progress.Total))
 		success := false
+		location := ""
+		args := []string{"+login", "anonymous", "+workshop_download_item", "602960", id, "+quit"}
+		if linux && c.SteamLibrary != "" {
+			args = append([]string{"+force_install_dir", c.SteamLibrary}, args...)
+		}
 		err = run(func(line string) {
 			m := itemResult.FindStringSubmatch(line)
 			if m == nil || m[2] != id {
@@ -531,10 +539,13 @@ func maintainMods(c Config, q Request, run steamRunner, fetch func([]string) ([]
 			}
 			success = strings.HasPrefix(strings.ToLower(m[1]), "success")
 			if success {
+				if dest := itemLocation.FindStringSubmatch(line); dest != nil && filepath.IsAbs(dest[1]) {
+					location = filepath.Clean(dest[1])
+				}
 				progress.PendingInstall = 1
 				publish("校验与安装")
 			}
-		}, "+login", "anonymous", "+workshop_download_item", "602960", id, "+quit")
+		}, args...)
 		progress.PendingInstall = 0
 		if !success || err != nil {
 			if err == nil {
@@ -543,11 +554,21 @@ func maintainMods(c Config, q Request, run steamRunner, fetch func([]string) ([]
 			finish(id, false, fmt.Errorf("下载失败 · %w", err))
 			continue
 		}
-		acf := cacheTimes(steamCache)
+		// A wrapper may download into a different Steam library. Do not mark
+		// an unchanged stale item in the configured cache as freshly installed.
+		if location != "" && !samePath(location, src) {
+			finish(id, false, fmt.Errorf("SteamCMD 实际下载到 %s，请核对工坊下载目录，已保留原包", location))
+			continue
+		}
+		acf := cacheTimes(cache)
 		if acf[id] > 0 && acf[id] < ts {
 			finish(id, false, errors.New("Steam 缓存版本落后，已保留原包"))
 			continue
 		}
-		install(id, steamCache, ts)
+		if linux && c.Workshop != "" && location == "" && acf[id] == 0 && before != "" && before == modFingerprint(filepath.Join(src, "filelist.xml")) {
+			finish(id, false, errors.New("未能确认 SteamCMD 更新了指定的工坊缓存，已保留原包"))
+			continue
+		}
+		install(id, cache, ts)
 	}
 }

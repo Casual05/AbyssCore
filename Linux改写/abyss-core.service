@@ -1,0 +1,26 @@
+[Unit]
+Description=Abyss Core - Barotrauma server panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=barotrauma
+Group=barotrauma
+StateDirectory=abyss-core
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/abyss-core
+Environment=HOME=/var/lib/abyss-core
+Environment=XDG_DATA_HOME=/var/lib/abyss-core/.local/share
+Environment=LANG=C.UTF-8
+ExecStart=/opt/abyss-core/AbyssCore -quiet -home /var/lib/abyss-core
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+TimeoutStopSec=45s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

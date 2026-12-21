@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 func configureBackups(q Request) error {
@@ -86,7 +85,7 @@ func readCampaignArchive(c Config, key, fp string) (map[string][]byte, error) {
 	seen := map[string]bool{}
 	var total uint64
 	for _, v := range z.File {
-		k := strings.ToLower(v.Name)
+		k := pathKey(v.Name)
 		if !single(v.Name) || seen[k] || !v.Mode().IsRegular() || v.UncompressedSize64 == 0 || v.UncompressedSize64 > maxSaveFile {
 			return nil, errInvalid
 		}
@@ -96,15 +95,15 @@ func readCampaignArchive(c Config, key, fp string) (map[string][]byte, error) {
 		}
 		seen[k] = true
 		if stem := saveStem(v.Name); stem != "" {
-			if group != "" && !strings.EqualFold(group, v.Name) {
+			if group != "" && !samePath(group, v.Name) {
 				return nil, errors.New("专属备份与存档名称不符")
 			}
-			matched[strings.ToLower(stem+characterSuffix)] = true
+			matched[pathKey(stem+characterSuffix)] = true
 		}
 	}
 	all := map[string][]byte{}
 	for _, v := range z.File {
-		if saveStem(v.Name) == "" && !matched[strings.ToLower(v.Name)] {
+		if saveStem(v.Name) == "" && !matched[pathKey(v.Name)] {
 			return nil, errors.New("备份包含非存档文件或未配对的角色 XML")
 		}
 		r, e := v.Open()
@@ -140,7 +139,7 @@ func commitCampaign(c Config, existing []campaignFile, files map[string][]byte, 
 	old := map[string]bool{}
 	for _, f := range existing {
 		for _, n := range f.members() {
-			old[strings.ToLower(n)] = true
+			old[pathKey(n)] = true
 		}
 	}
 	type change struct {
@@ -158,7 +157,7 @@ func commitCampaign(c Config, existing []campaignFile, files map[string][]byte, 
 		if err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		if exists != old[strings.ToLower(n)] || exists && reparse(p) {
+		if exists != old[pathKey(n)] || exists && reparse(p) {
 			return fmt.Errorf("存档已改变或存在未配对角色文件，未覆盖 · %s", n)
 		}
 		if remove && !exists {
@@ -178,7 +177,7 @@ func commitCampaign(c Config, existing []campaignFile, files map[string][]byte, 
 	apply := func() error {
 		for i := range changes {
 			m := &changes[i]
-			if old[strings.ToLower(filepath.Base(m.target))] {
+			if old[pathKey(filepath.Base(m.target))] {
 				if reparse(m.target) {
 					return errInvalid
 				}
@@ -262,11 +261,11 @@ func runCampaign(c Config, q Request) error {
 		}
 		targets := map[string]bool{}
 		for n := range all {
-			targets[strings.ToLower(n)] = true
+			targets[pathKey(n)] = true
 		}
 		existing := []campaignFile{}
 		for _, f := range files {
-			if targets[strings.ToLower(f.Name)] {
+			if targets[pathKey(f.Name)] {
 				existing = append(existing, f)
 			}
 		}

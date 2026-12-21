@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/pbkdf2"
@@ -17,30 +18,31 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/gorilla/websocket"
-	"golang.org/x/sys/windows"
-
 	"io"
 	"io/fs"
 	"log"
 	"math/big"
-	_ "modernc.org/sqlite"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
-	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/gorilla/websocket"
+	_ "modernc.org/sqlite"
 )
 
 //go:embed dist
 var assets embed.FS
 
 type Config struct {
+	DataHome, ConfigDir, SteamLibrary                                  string
 	AutoBackupKeep                                                     int
 	Backups                                                            string
 	AutoBackup                                                         bool
@@ -71,9 +73,11 @@ type Attempt struct {
 	Until time.Time
 }
 type App struct {
-	watcher *campaignWatcher
-	ep      epStatus
-	work    *workshopState
+	closing  bool
+	shutdown context.Context
+	watcher  *campaignWatcher
+	ep       epStatus
+	work     *workshopState
 	sync.Mutex
 	db                           *sql.DB
 	logBytes                     int64
@@ -87,7 +91,7 @@ type App struct {
 	demo                         bool
 }
 
-var a = App{sessions: map[string]time.Time{}, tries: map[string]Attempt{}}
+var a = App{sessions: map[string]time.Time{}, tries: map[string]Attempt{}, shutdown: context.Background()}
 
 type J = map[string]any
 
@@ -123,6 +127,9 @@ func initDB() error {
 	if e := os.MkdirAll("data", 0700); e != nil {
 		return e
 	}
+	if e := prepareData(); e != nil {
+		return e
+	}
 	db, e := sql.Open("sqlite", "data/panel.db")
 	if e != nil {
 		return e
@@ -149,6 +156,18 @@ func initDB() error {
 		return e
 	}
 	if e = load("config", &a.c); e != nil {
+		return e
+	}
+	if linux {
+		// A Windows drive path is relative on Linux. Never let a scheduled
+		// task treat a migrated path as a directory under the panel home.
+		for _, location := range append(paths(a.c).locations(), a.c.Backups) {
+			if location != "" && !filepath.IsAbs(location) {
+				return errors.New("检测到非 Linux 绝对路径，请保留原数据，用新的 -home 目录启动后重新配置")
+			}
+		}
+	}
+	if e = initSecrets(); e != nil {
 		return e
 	}
 	if a.c.LogMB < 1 || a.c.LogMB > 1024 {
@@ -211,9 +230,13 @@ func api(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Lock()
 	defer a.Unlock()
+	if a.closing {
+		http.Error(w, "面板正在退出", http.StatusServiceUnavailable)
+		return
+	}
 	ok := authorized(r)
 	if r.URL.Path == "/api/session" {
-		reply(w, J{"setup": a.login.Hash == "", "ok": ok, "demo": a.demo, "local": local(r), "fingerprint": a.fingerprint, "address": a.addr}, nil)
+		reply(w, J{"platform": platformName, "setup": a.login.Hash == "", "ok": ok, "demo": a.demo, "local": local(r), "fingerprint": a.fingerprint, "address": a.addr}, nil)
 		return
 	}
 	if r.URL.Path == "/api/auth" && r.Method == "POST" {
@@ -274,7 +297,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 		}
 		defer c.Close()
 		var last int64
-		for authorized(r) {
+		for !a.closing && authorized(r) {
 			data := snapshot(last)
 			last = data["last"].(int64)
 			a.Unlock()
@@ -401,16 +424,15 @@ func main() {
 	if e := os.Chdir(*dir); e != nil {
 		log.Fatal(e)
 	}
-	wd, _ := os.Getwd()
-	name, _ := windows.UTF16PtrFromString(fmt.Sprintf("Global\\Abyss-%x", sha256.Sum256([]byte(strings.ToLower(wd)))))
-	h, e := windows.CreateMutex(nil, false, name)
+	unlock, e := lockPanel()
 	if e != nil {
 		log.Fatal("面板已运行或锁不可用 ", e)
 	}
-	defer windows.CloseHandle(h)
+	defer unlock()
 	if e = initDB(); e != nil {
 		log.Fatal(e)
 	}
+	defer a.db.Close()
 	l := a.login
 	port := l.Port
 	if *localOnly {
@@ -455,16 +477,63 @@ func main() {
 	})}
 	fmt.Println("Abyss Core", a.addr, "\nSHA256", a.fingerprint, "\nKeep this window open.")
 	if !*quiet {
-		exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", a.url).Start()
+		openBrowser(a.url)
 	}
 	if a.demo {
 		demoFiles()
 	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	a.shutdown = ctx
 	go schedule()
 	go watchCampaigns()
-	if l.Plain {
-		log.Fatal(server.Serve(ln))
-	} else {
-		log.Fatal(server.ServeTLS(ln, "data/https.crt", "data/https.key"))
+	done := make(chan error, 1)
+	go func() {
+		if l.Plain {
+			done <- server.Serve(ln)
+		} else {
+			done <- server.ServeTLS(ln, "data/https.crt", "data/https.key")
+		}
+	}()
+	select {
+	case <-ctx.Done():
+	case err := <-done:
+		log.Printf("面板服务异常退出 %v", err)
+		cancel()
+		shutdownPanel(&server)
+		os.Exit(1)
+	}
+	shutdownPanel(&server)
+}
+
+// A service stop must not turn into a scheduled restart or interrupt a save.
+func shutdownPanel(server *http.Server) {
+	a.Lock()
+	a.closing = true
+	if err := stop(false, false); err != nil {
+		log.Print(err)
+	}
+	a.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = server.Shutdown(ctx)
+	for {
+		a.Lock()
+		done := a.game.cmd == nil && a.busy == "" && !campaignStatus().Busy
+		a.Unlock()
+		if done {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			a.Lock()
+			if a.game.cmd != nil {
+				log.Print("停服超时，正在强制停止游戏进程")
+				_ = stop(false, true)
+			}
+			a.Unlock()
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 }

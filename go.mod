@@ -4,9 +4,11 @@ go 1.27.5
 
 require (
 	github.com/beevik/etree v1.8.1
+	github.com/creack/pty v1.1.24
 	github.com/gorilla/websocket v1.5.3
 	github.com/shirou/gopsutil/v4 v4.26.11
 	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.30.0
 	modernc.org/sqlite v1.64.0
 )
 

@@ -104,6 +104,7 @@ const live = ref<any>({}),
   conf = ref<any>({}),
   c = computed(() => conf.value.config || {}),
   running = computed(() => !!live.value.pid);
+const isLinux = computed(() => session.value.platform === "Linux");
 const follow = ref(true);
 function trackScroll() {
   if (box.value)
@@ -213,7 +214,7 @@ function accessSnapshot() {
 }
 function changed(i: number) {
   if (i === 0)
-    return paths.some((k) => pathForm.value[k] !== conf.value.paths?.[k]);
+    return paths.value.some((k) => pathForm.value[k] !== conf.value.paths?.[k]);
   if (i === 3)
     return (
       !!old.value || !!newPass.value || savedAccess.value !== accessSnapshot()
@@ -263,7 +264,7 @@ function findLocal(id: string) {
       (k) =>
         items.value[k].ID === id &&
         items.value[k].Present &&
-        /\/LocalMods\//i.test(k),
+        items.value[k].Local,
     ) ||
     Object.keys(items.value).find(
       (k) => items.value[k].ID === id && items.value[k].Present,
@@ -795,7 +796,7 @@ async function savePaths() {
   pathForm.value = { ...updated.paths };
   Object.assign(
     c.value,
-    Object.fromEntries(paths.map((k) => [k, updated.config[k]])),
+    Object.fromEntries(paths.value.map((k) => [k, updated.config[k]])),
   );
   notify(msg);
 }
@@ -830,7 +831,10 @@ async function saveConfig() {
   });
   savedConfig.value = payload;
   if (i === 2) {
-    if (newKey.value || clearKey.value) conf.value.key = !!newKey.value;
+    if (newKey.value || clearKey.value) {
+      conf.value.key = !!newKey.value;
+      conf.value.keyInvalid = false;
+    }
     newKey.value = "";
     clearKey.value = false;
   }
@@ -1152,7 +1156,56 @@ async function playerAction(op: string) {
     } else go(1);
   }
 }
-const paths = ["Root", "Exe", "Steam", "Workshop", "Mods", "Saves", "Logs"];
+const pathGroups = computed(() =>
+  isLinux.value
+    ? [
+        { title: "", fields: ["Root", "Exe"] },
+        {
+          title: "游戏数据",
+          fields: ["DataHome", "ConfigDir", "Saves", "Logs", "Mods"],
+        },
+        {
+          title: "Steam 与创意工坊",
+          fields: ["Steam", "SteamLibrary", "Workshop"],
+        },
+      ]
+    : [
+        {
+          title: "",
+          fields: ["Root", "Exe", "Steam", "Workshop", "Mods", "Saves", "Logs"],
+        },
+      ],
+);
+const paths = computed(() => pathGroups.value.flatMap((g) => g.fields));
+const pathLabels = computed<Record<string, string>>(() =>
+  isLinux.value
+    ? {
+        ...labels,
+        Exe: "自定义 DedicatedServer（LuaCs 等）",
+        Steam: "SteamCMD 程序（steamcmd.sh 或 steamcmd）",
+        SteamLibrary: "Steam 库根目录（含 steamapps）",
+        DataHome: "数据根目录（XDG_DATA_HOME）",
+        ConfigDir: "配置文件目录（默认服务端根目录）",
+      }
+    : labels,
+);
+const linuxExamples: Record<string, string> = {
+  Root: "/srv/barotrauma",
+  Exe: "默认使用根目录下的 DedicatedServer",
+  Steam: "/srv/steamcmd/steamcmd.sh",
+  SteamLibrary: "/srv/steamcmd",
+  Workshop: "默认使用 Steam 库内的工坊目录",
+  DataHome: "默认使用运行账户的 XDG 数据目录",
+  Saves: "自动识别 Multiplayer 目录",
+  ConfigDir: "含 serversettings.xml 和 config_player.xml",
+};
+const policies = computed(() =>
+  scopes[1].filter(
+    (key) =>
+      !["Days", "LogMB"].includes(key) &&
+      !(isLinux.value && key === "AutoPanel"),
+  ),
+);
 watch(page, () => {
   pass.value = old.value = newPass.value = newKey.value = "";
   clearKey.value = false;
@@ -1225,6 +1278,7 @@ function cycleTheme() {
           >
           <div class="tag">
             {{ session.demo ? "隔离模拟环境" : "SERVER MANAGEMENT" }}
+            {{ isLinux ? " · Linux x64" : "" }}
           </div>
           <h1>{{ session.setup ? "创建管理员密码" : "管理员登录" }}</h1>
           <p>
@@ -1284,7 +1338,8 @@ function cycleTheme() {
         >
       </nav>
       <div class="railfoot">
-        <span><Waves /> ABYSS CORE</span><small>v{{ version }}</small>
+        <span><Waves /> {{ isLinux ? "LINUX X64" : "ABYSS CORE" }}</span
+        ><small>v{{ version }}</small>
       </div>
       <button class="logout" @click="safe(logout)"><LogOut />退出登录</button>
     </aside>
@@ -2183,30 +2238,65 @@ function cycleTheme() {
             </button>
           </div>
           <section v-show="section === 0" class="pad">
-            <h3>服务端路径</h3>
+            <div class="bar">
+              <h3>服务端路径</h3>
+              <span v-if="isLinux" class="tag"
+                ><Terminal /> Linux x64 · PTY</span
+              >
+            </div>
             <p v-if="!c.Root">
               首次使用 ·
               先保存服务端根目录，再回总览开服。公网选项位于“访问与密码”。
             </p>
-            <p>
+            <p v-if="isLinux">
+              填写含可执行文件 DedicatedServer
+              的绝对路径，注意大小写。遇到符号链接，请用 realpath
+              获取实际目录。切换服务端时请清空旧路径，再点「自动识别路径」。
+            </p>
+            <p v-else>
               填写云服务器上的绝对路径。原版只需根目录，自定义启动程序仅用于特殊运行环境。填写服务端根目录或
               SteamCMD
               位置后，可自动补全空白项。切换安装位置时，请清空不再使用的旧路径。
             </p>
             <p v-if="session.demo" class="warn">
-              模拟模式只保存路径草稿。请直接运行 AbyssCore.exe 配置真实服务端。
+              模拟模式只保存路径草稿。请运行
+              {{
+                isLinux ? "./AbyssCore -quiet" : "AbyssCore.exe"
+              }}
+              配置真实服务端。
             </p>
             <p v-else-if="running || conf.pending" class="warn">
               路径修改将在停服后、下次开服前应用。当前目录 {{ c.Root }}
             </p>
-            <div class="grid">
-              <label v-for="k in paths"
-                >{{ labels[k]
-                }}<input
-                  v-model="pathForm[k]"
-                  :placeholder="k === 'Root' ? 'D:\\Barotrauma' : '选填'"
-              /></label>
-            </div>
+            <template v-for="group in pathGroups" :key="group.title">
+              <div v-if="group.title" class="path-section">
+                <strong>{{ group.title }}</strong>
+                <small v-if="group.fields.includes('DataHome')">
+                  启动游戏时会设置
+                  XDG_DATA_HOME。存档和配置目录只影响面板读取、备份和编辑的位置。
+                </small>
+                <small v-else>
+                  使用系统安装的 SteamCMD
+                  时，请核对下载目录。面板将从这里校验模组并同步到 LocalMods。
+                </small>
+              </div>
+              <div class="grid">
+                <label v-for="k in group.fields" :key="k"
+                  >{{ pathLabels[k]
+                  }}<input
+                    v-model="pathForm[k]"
+                    spellcheck="false"
+                    :title="pathForm[k] || undefined"
+                    :placeholder="
+                      isLinux
+                        ? linuxExamples[k] || '选填'
+                        : k === 'Root'
+                          ? 'D:\\Barotrauma'
+                          : '选填'
+                    "
+                /></label>
+              </div>
+            </template>
             <div class="row">
               <button @click="safe(detectPaths)">自动识别路径</button
               ><button class="primary" @click="safe(savePaths)">保存路径</button
@@ -2229,6 +2319,7 @@ function cycleTheme() {
           <EPInstaller
             v-if="section === 0"
             :root="c.Root || ''"
+            :platform="session.platform"
             :demo="session.demo"
             :unapplied="changed(0) || conf.pending"
             :live="live"
@@ -2239,9 +2330,11 @@ function cycleTheme() {
           />
           <section v-show="section === 1" class="pad">
             <h3>运行策略</h3>
-            <label
-              v-for="k in ['AutoPanel', 'AutoGame', 'Recovery', 'PlainPipe']"
-              class="check"
+            <p v-if="isLinux">
+              面板开机启动由 systemd 管理，请使用运行包中的
+              abyss-core.service。游戏命令通过 Linux 伪终端发送。
+            </p>
+            <label v-for="k in policies" class="check"
               ><input
                 type="checkbox"
                 v-model="c[k]"
@@ -2273,6 +2366,13 @@ function cycleTheme() {
           </section>
           <section v-show="section === 2" class="pad">
             <h3>OpenCode Go</h3>
+            <p v-if="isLinux">
+              API Key 和敏感日志用本机密钥加密。备份 data 时请一并保管
+              abyss.key，权限设为 0600。
+            </p>
+            <p v-if="conf.keyInvalid" class="warn">
+              已保存的密钥无法在当前环境解密，请重新输入并保存。
+            </p>
             <p>
               打开自动分析后，日志片段会发送至第三方，可能包含玩家标识。请勿在游戏聊天中发送秘密信息。
             </p>

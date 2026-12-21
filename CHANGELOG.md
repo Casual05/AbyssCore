@@ -1,5 +1,19 @@
 # 更新记录
 
+## V1.3.0 Linux x64 预览版 · 2026-12-21
+
+首次原生移植到 Linux x86-64，作为 GitHub 预发布单独提供运行包和校验值；Windows 版 V1.3.0 保持不变。
+
+- 单个原生 ELF 内置中文网页与 SQLite，无需 Wine、WSL、Go、Node.js 或桌面环境，用电脑或手机浏览器管理独立服。
+- 移植 1.3.0 的面板功能：开停服、实时控制台、服务器设置、工坊后台查新与模组更新、战役备份与恢复、日志中心、TPS 曲线、定时任务和异常退出自动恢复。
+- 使用 Linux PTY 会话与进程组管理 `DedicatedServer`，支持兼容输入模式；适配 `steamcmd.sh`、Steam 库与工坊缓存分离、`XDG_DATA_HOME`、`savepath` 和 `LocalMods`。
+- 支持 Linux 版 SteamCMD 更新服务端、工坊下载、BarotraumaEP Linux x64 标准包的检查、安装与恢复，以及 EP 提供的本机 TPS 监测。
+- Linux 面板数据目录独立：`flock` 单实例、AES-256-GCM 加密 API Key 与敏感日志行、`0700` 数据目录和 `0600` 密钥文件。Windows 的 DPAPI 密文需在 Linux 重新录入。
+- 随包提供 `check-linux.sh`、`abyss-core.service`、带截图的[面板使用说明](Linux改写/Linux面板使用说明.md)、[Linux 部署说明](Linux改写/Linux部署说明.md)和[移植核验](Linux改写/移植核验.md)。
+- 已在隔离环境验证真实 Linux 独立服的控制台回执、正常停服与配置读回，SteamCMD 更新、工坊下载、EP 安装与回滚、TPS 读取，以及 Debian systemd 托管。完整的原生构建、第三方插件、长时间运行、玩家连接及正式战役写档尚未验收，建议先在独立副本上试用。
+
+下载与校验值见 [v1.3.0 Linux x64 预览版](https://github.com/Casual05/AbyssCore/releases/tag/v1.3.0-linux-preview)。
+
 ## V1.3.0 · 2026-12-20
 
 - 本地模组由面板后台每 30 分钟逐项复查，结果持久缓存。「立即检查更新」可提前查询，打开或刷新页面不再重复请求 Steam。

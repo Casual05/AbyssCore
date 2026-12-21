@@ -6,12 +6,15 @@
 
 <p align="center">
   <strong>《潜渊症》Barotrauma 的中文独立服务器管理面板</strong><br>
-  在 Windows 上运行一个 EXE，用电脑或手机浏览器管理一台游戏服。
+  在 Windows x64 或 Linux x64 上运行单个程序，用电脑或手机浏览器管理一台游戏服。
 </p>
 
 <p align="center">
   <a href="https://github.com/Casual05/AbyssCore/releases/latest"><strong>下载 Windows x64 版</strong></a>
-  · <a href="部署说明.md">部署与升级</a>
+  · <a href="https://github.com/Casual05/AbyssCore/releases/tag/v1.3.0-linux-preview"><strong>下载 Linux x64 预览版</strong></a>
+  · <a href="部署说明.md">Windows 部署</a>
+  · <a href="Linux改写/Linux面板使用说明.md">Linux 使用说明</a>
+  · <a href="Linux改写/Linux部署说明.md">Linux 部署</a>
   · <a href="CHANGELOG.md">更新记录</a>
   · <a href="https://github.com/Casual05/AbyssCore/issues">反馈问题</a>
 </p>
@@ -20,7 +23,25 @@
 
 开服前，检查哪些模组有更新，核对加载顺序。航行中，在实时控制台查询玩家，遇到卡顿可以直接下载低 TPS 前后的日志。停服后，备份战役存档，回看这一局的船员记录。
 
-## 快速开始
+## Linux x64 预览版
+
+**首次原生移植 · [下载运行包、源码与校验值](https://github.com/Casual05/AbyssCore/releases/tag/v1.3.0-linux-preview)**（GitHub 预发布）
+
+Abyss Core 现在可以作为原生 Linux x86-64 程序运行。单个 ELF 已内置中文网页和 SQLite，无需 Wine、WSL、Go、Node.js 或桌面环境：在电脑或手机浏览器里开停服、发控制台命令、编辑服务器设置、管理工坊模组、备份和恢复战役，以及更新服务端和安装 EP。日志中心、TPS 曲线、定时任务和异常退出自动恢复也一并提供。
+
+![Linux 版总览，显示开停服、资源占用、性能监测和实时控制台](Linux改写/面板预览.png)
+
+*截图来自 Linux 运行包；船员、资源占用和游戏进程为测试数据。*
+
+**先体验模拟服。** 解压运行包到可写目录，以普通用户运行 `./check-linux.sh` 和 `./AbyssCore -quiet -demo`，浏览器访问 <https://127.0.0.1:8844>。点击「开服」，在实时控制台输入 `clientlist`，应看到 `1 : Diver`。无需先安装游戏。
+
+**再接入已有独立服。** 先停服并备份游戏目录、模组和存档，运行 `./AbyssCore -quiet -home "$HOME/abyss-state"`，打开 <https://127.0.0.1:8843>，设置包含可执行文件 `DedicatedServer` 的服务端根目录。面板按 `XDG_DATA_HOME` 核对存档目录，使用独立的 Linux 面板数据目录；远程管理建议先用 SSH 转发端口。
+
+这是面向尝鲜和验证的预览版。隔离环境已核验真实 Linux 独立服的控制台回执、正常停服和配置修改，以及 SteamCMD 更新、工坊下载、EP 安装与回滚、TPS 读取和 Debian systemd 托管；详见 [移植核验](Linux改写/移植核验.md)。**完整的原生构建、第三方插件、长时间运行、玩家连接和正式战役写档尚未验收**，请先在独立副本上试用，不要直接替换正式服。
+
+[Linux 面板使用说明](Linux改写/Linux面板使用说明.md) 带有界面截图，介绍开停服、战役恢复、模组、EP 和常见故障。解压运行包后也可打开 `GUIDE.md`，或下载发布页的单文件 HTML 说明。另见 [Linux 部署、SSH 隧道和 systemd](Linux改写/Linux部署说明.md) 及 [移植验证和限制](Linux改写/移植核验.md)。
+
+## Windows 快速开始
 
 从 [Releases](https://github.com/Casual05/AbyssCore/releases/latest) 选择文件名以 `-win-x64.zip` 结尾的运行包，解压到独立、可写的目录。网页已内置，无需安装 Go、Node.js 或浏览器扩展。
 
@@ -139,6 +160,21 @@
 
 ## 从源码构建
 
+### Linux x64
+
+使用 Go 1.27.5、Node.js 24 和 npm。Linux x86-64 主机在仓库根目录运行以下命令。
+
+```sh
+npm ci
+sh ./build-linux.sh
+```
+
+构建脚本运行前端构建、Go 测试和静态检查，输出 `release/linux-x64/AbyssCore`、`.tar.gz` 运行包及其 SHA-256 文件。浏览器回归使用 Playwright Chromium，在有空闲本机端口 8843、8844 的测试机上执行 `npx playwright install chromium` 和 `npm test`。
+
+Windows 开发机可运行 `.\build-linux.ps1` 交叉构建。该脚本会运行 Windows 回归测试，并编译 Linux 测试程序 `.tools/abyss-linux-amd64.test`，将它复制到 Linux x64 后执行 `./abyss-linux-amd64.test -test.v`。使用 `.\package.ps1 -LinuxSourceOnly` 可以单独生成跨平台源码包。在 PowerShell 7 中执行 `./scripts/export-linux-guide.ps1` 可生成内嵌截图的单文件 HTML 使用说明。真实游戏的运行测试需要单独启用，详见[在隔离环境中复测](Linux改写/移植核验.md#在隔离环境中复测)。
+
+### Windows x64
+
 在 Windows x64 上准备 Go 1.27.5、Node.js 24 和 npm。在仓库根目录打开 PowerShell。
 
 ```powershell
@@ -149,7 +185,7 @@ npm.cmd ci
 构建脚本会编译前端、运行 Go 测试，并生成 `release/AbyssCore.exe`。浏览器测试需要 Chrome 和空闲的本机端口 8843、8844。
 
 ```powershell
-npm.cmd test -- --workers=1
+npm.cmd test
 .\package.ps1
 ```
 

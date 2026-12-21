@@ -16,6 +16,7 @@ type Status = {
   Running: boolean;
 };
 const props = defineProps<{
+  platform: string;
   root: string;
   demo: boolean;
   unapplied?: boolean;
@@ -69,7 +70,9 @@ function install() {
     "action",
     "ep.install",
     { Value: props.root, Hash: s?.Remote ? s.Hash : "" },
-    "安装第三方 BarotraumaEP Windows x64 标准补丁？\n目标目录 " +
+    "安装第三方 BarotraumaEP " +
+      props.platform +
+      " x64 标准补丁？\n目标目录 " +
       props.root +
       "\n面板会核验 GitHub SHA-256 和游戏版本，备份后覆盖同名文件。已有的自定义 DLL 或 LuaCs 补丁可能被替换。安装后不会自动开服。",
   );
@@ -87,7 +90,7 @@ function install() {
       /></a>
     </div>
     <p>
-      Windows Server x64 · 第三方性能补丁。保留原启动器和 .NET
+      {{ platform }} Server x64 · 第三方性能补丁。保留原启动器和 .NET
       运行时，安装前自动检查版本。
     </p>
     <div class="versions">

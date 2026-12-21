@@ -13,7 +13,8 @@
   "type": "module",
   "scripts": {
     "build": "vue-tsc && vite build",
-    "test": "playwright test"
+    "build:linux": "sh ./build-linux.sh",
+    "test": "playwright test --workers=1"
   },
   "private": true,
   "devDependencies": {

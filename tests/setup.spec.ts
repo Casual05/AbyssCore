@@ -1,5 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { spawn } from "node:child_process";
+import {
+  launchOptions,
+  linux,
+  startPanel,
+  stopPanel,
+  launcher,
+} from "./platform";
 import {
   mkdtempSync,
   mkdirSync,
@@ -9,7 +15,7 @@ import {
   readdirSync,
 } from "node:fs";
 import path from "node:path";
-test.use({ launchOptions: { channel: "chrome" }, ignoreHTTPSErrors: true });
+test.use({ launchOptions, ignoreHTTPSErrors: true });
 test("local production setup and persistent sign-in settings", async ({
   page,
   request,
@@ -17,9 +23,7 @@ test("local production setup and persistent sign-in settings", async ({
   const home = mkdtempSync(path.resolve(".tools/setup-"));
   const base = "https://127.0.0.1:8843";
   const start = async () => {
-    const child = spawn("release/AbyssCore.exe", ["-quiet", "-home", home], {
-      windowsHide: true,
-    });
+    const child = startPanel(home);
     await expect
       .poll(async () => {
         try {
@@ -50,17 +54,14 @@ test("local production setup and persistent sign-in settings", async ({
     await page.locator("dialog .primary").click();
     await expect(page.getByText("管理员登录")).toBeVisible();
     await page.goto("about:blank");
-    await new Promise<void>((resolve) => {
-      child.once("close", () => resolve());
-      child.kill();
-    });
+    await stopPanel(child);
     child = await start();
     await page.getByLabel("管理员密码").fill(password + "2");
     await page.getByText("进入面板").click();
     await expect(page.getByText("实时连接")).toBeVisible();
     await expect(page.getByText("服务端路径", { exact: true })).toBeVisible();
   } finally {
-    child.kill();
+    await stopPanel(child);
   }
 });
 
@@ -71,20 +72,21 @@ test("EP install, version mismatch and restore", async ({ page, request }) => {
   mkdirSync(root);
   const real = process.env.EP_LIVE_TEST_DLL;
   const original = Buffer.concat([
-    readFileSync(
-      real || path.join(process.env.SystemRoot!, "System32", "kernel32.dll"),
-    ),
+    linux && !real
+      ? Buffer.from("mock-linux-dll")
+      : readFileSync(
+          real ||
+            path.join(process.env.SystemRoot!, "System32", "kernel32.dll"),
+        ),
     Buffer.from("isolated-fixture"),
   ]);
-  writeFileSync(path.join(root, "DedicatedServer.exe"), "inert test file");
+  writeFileSync(path.join(root, launcher), "inert test file", { mode: 0o700 });
   writeFileSync(path.join(root, "DedicatedServer.dll"), original);
   writeFileSync(
     path.join(root, "serversettings.xml"),
     '<serversettings ServerName="EP test"/>',
   );
-  const child = spawn("release/AbyssCore.exe", ["-quiet", "-home", home], {
-    windowsHide: true,
-  });
+  const child = startPanel(home);
   const base = "https://127.0.0.1:8843";
   const btn = (name: string) => page.getByRole("button", { name, exact: true });
   let checks = 0;
@@ -110,6 +112,8 @@ test("EP install, version mismatch and restore", async ({ page, request }) => {
       });
       await page.route("**/api/action", (route) => {
         const q = route.request().postDataJSON();
+        if (linux && q.Op === "ep.status")
+          return route.fulfill({ json: { Root: root, Local: "1.15.40.0" } });
         if (!["ep.check", "ep.install", "ep.rollback"].includes(q.Op))
           return route.continue();
         expect(q.Value).toBe(root);
@@ -195,7 +199,7 @@ test("EP install, version mismatch and restore", async ({ page, request }) => {
     expect(
       readFileSync(path.join(root, "DedicatedServer.dll")).equals(original),
     ).toBeTruthy();
-    expect(readFileSync(path.join(root, "DedicatedServer.exe"), "utf8")).toBe(
+    expect(readFileSync(path.join(root, launcher), "utf8")).toBe(
       "inert test file",
     );
     expect(readFileSync(path.join(root, "serversettings.xml"), "utf8")).toBe(
@@ -203,7 +207,7 @@ test("EP install, version mismatch and restore", async ({ page, request }) => {
     );
     expect(existsSync(path.join(root, "HttpContent"))).toBeFalsy();
   } finally {
-    child.kill();
+    await stopPanel(child);
   }
 });
 
@@ -218,7 +222,9 @@ test("campaign pairs, background backup, custom directory and restore", async ({
   const backups = path.join(home, "Campaign Backups");
   mkdirSync(root);
   mkdirSync(dir);
-  writeFileSync(path.join(root, "DedicatedServer.exe"), "inert placeholder");
+  writeFileSync(path.join(root, launcher), "inert placeholder", {
+    mode: 0o700,
+  });
   const put = (n: string, data: string) =>
     writeFileSync(path.join(dir, n), data);
   const get = (n: string) => readFileSync(path.join(dir, n), "utf8");
@@ -228,9 +234,7 @@ test("campaign pairs, background backup, custom directory and restore", async ({
   put(".261217_CharacterData.xml.bk1", "native-crew");
   put("1.1 0.save", "other");
   put("1.1 0_CharacterData.xml", "<Crew>unrelated</Crew>");
-  const child = spawn("release/AbyssCore.exe", ["-quiet", "-home", home], {
-    windowsHide: true,
-  });
+  const child = startPanel(home);
   const base = "https://127.0.0.1:8843";
   const btn = (name: string) => page.getByRole("button", { name, exact: true });
   const nav = () => page.locator("nav").getByText("战役与存档").click();
@@ -337,6 +341,6 @@ test("campaign pairs, background backup, custom directory and restore", async ({
     expect(readdirSync(archiveDir).length).toBeGreaterThanOrEqual(3);
     expect(errors).toEqual([]);
   } finally {
-    child.kill();
+    await stopPanel(child);
   }
 });

@@ -284,6 +284,9 @@ func TestAuth(t *testing.T) {
 	if bytes.Contains(raw, []byte("testing123456")) {
 		t.Fatal("password storage")
 	}
+	if login := call("127.0.0.1", "{\"Op\":\"login\",\"Password\":\"testing123456\"}"); login.Code != 200 {
+		t.Fatal("local login after initialization", login.Body.String())
+	}
 	for range 5 {
 		call("127.0.0.1", "{}")
 	}
@@ -292,13 +295,14 @@ func TestAuth(t *testing.T) {
 	}
 }
 func TestLocalKey(t *testing.T) {
+	fixture(t)
 	encoded, err := protect("test-only-local-dummy", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	v, err := protect(encoded, true)
 	if err != nil || v != "test-only-local-dummy" {
-		t.Fatal("DPAPI round trip", err)
+		t.Fatal("local key round trip", err)
 	}
 }
 func TestModRollback(t *testing.T) {

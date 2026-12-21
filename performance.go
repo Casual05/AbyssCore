@@ -52,6 +52,9 @@ func perfSettings(c Config) (*etree.Document, error) {
 	if p == "" {
 		return nil, errInvalid
 	}
+	if err := checkNewPath(p); err != nil {
+		return nil, err
+	}
 	d := etree.NewDocument()
 	if e := d.ReadFromFile(p); e != nil {
 		return nil, e

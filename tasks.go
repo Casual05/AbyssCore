@@ -3,11 +3,9 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/beevik/etree"
-	"golang.org/x/sys/windows"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unsafe"
 )
 
 var mutating = map[string]bool{"saves.delete": true, "saves.settings": true, "perf.enable": true, "mods.delete": true, "paths.save": true, "sync": true, "config.save": true, "access": true, "settings.save": true, "mods.save": true, "start": true, "stop": true, "restart": true, "kill": true, "restore": true, "backup": true, "workshop": true, "rollback": true, "update": true, "ai": true}
@@ -54,7 +51,11 @@ func action(q Request) (any, error) {
 		return cached(a.c)
 	case "config":
 		p, pending := configuredPaths()
-		return J{"config": a.c, "paths": p, "pending": pending, "ip": a.login.IP, "public": a.login.Public, "plain": a.login.Plain, "port": a.login.Port, "key": a.login.Key != ""}, nil
+		var keyErr error
+		if a.login.Key != "" {
+			_, keyErr = protect(a.login.Key, true)
+		}
+		return J{"config": a.c, "paths": p, "pending": pending, "ip": a.login.IP, "public": a.login.Public, "plain": a.login.Plain, "port": a.login.Port, "key": a.login.Key != "" && keyErr == nil, "keyInvalid": keyErr != nil}, nil
 	case "config.save":
 		return true, configure(q)
 	case "access":
@@ -156,13 +157,8 @@ func configure(q Request) error {
 		if a.demo {
 			return errInvalid
 		}
-		exe, _ := os.Executable()
-		args := []string{"/Delete", "/TN", "AbyssCore", "/F"}
-		if c.AutoPanel {
-			args = []string{"/Create", "/TN", "AbyssCore", "/TR", "\"" + exe + "\" -quiet", "/SC", "ONSTART", "/RU", os.Getenv("USERNAME"), "/NP", "/F"}
-		}
-		if e := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "schtasks.exe"), args...).Run(); e != nil {
-			return errors.New("任务计划注册失败，请在云服本地检查账户权限")
+		if err := setAutoPanel(c.AutoPanel); err != nil {
+			return err
 		}
 	}
 	if q.Value != "" || q.Name == "clear" {
@@ -185,35 +181,6 @@ func configure(q Request) error {
 	}
 	a.c = c
 	return trimLogs()
-}
-func protect(s string, decrypt bool) (string, error) {
-	b := []byte(s)
-	if decrypt {
-		if e := json.Unmarshal(b, &b); e != nil {
-			return "", e
-		}
-	}
-	if len(b) == 0 {
-		return "", errInvalid
-	}
-	in := windows.DataBlob{Size: uint32(len(b)), Data: &b[0]}
-	var out windows.DataBlob
-	var e error
-	if decrypt {
-		e = windows.CryptUnprotectData(&in, nil, nil, 0, nil, 1, &out)
-	} else {
-		e = windows.CryptProtectData(&in, nil, nil, 0, nil, 1, &out)
-	}
-	if e != nil {
-		return "", e
-	}
-	defer windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
-	v := unsafe.Slice(out.Data, out.Size)
-	if decrypt {
-		return string(v), nil
-	}
-	raw, _ := json.Marshal(v)
-	return string(raw), nil
 }
 func runTasks(t time.Time) {
 	now := t.Format("15:04")
@@ -442,12 +409,17 @@ func analyze(reason string) {
 
 var numeric = regexp.MustCompile("^[0-9]{1,20}$")
 
+// SteamCMD can return exit status 0 even when a requested operation failed.
+// For app_update, also require an acknowledgement for the right app ID.
+var steamFailure = regexp.MustCompile(`(?i)(?:^|\s)(?:error[!:]|fatal error\b|failed to install app\b|failed to request app info\b)`)
+var steamUpdated = regexp.MustCompile(`(?i)\bsuccess[!.]\s+app\s+'?1026340'?\s+(?:fully installed|already up to date)\b`)
+
 func steam(q Request) error {
 	if !idle() {
 		return locked
 	}
 	c := a.c
-	if a.demo || c.Root == "" || ((q.Op == "update" || q.Op == "workshop") && !isExe(c.Steam, "steamcmd.exe")) {
+	if a.demo || c.Root == "" || ((q.Op == "update" || q.Op == "workshop") && !isSteam(c.Steam)) {
 		return errors.New("请在正式模式设置 SteamCMD 和服务端目录")
 	}
 	if external() {
@@ -458,8 +430,8 @@ func steam(q Request) error {
 			return e
 		}
 	}
-	if q.Op == "sync" && workshopPath(c) == "" {
-		return errInvalid
+	if (q.Op == "sync" || q.Op == "workshop") && workshopPath(c) == "" {
+		return errors.New("请先指定 Steam 库或工坊下载目录")
 	}
 	if q.Op != "update" {
 		if len(q.Order) == 0 || len(q.Order) > 1000 {
@@ -495,10 +467,10 @@ func steam(q Request) error {
 		defer func() { a.Lock(); a.busy = ""; a.Unlock() }()
 		logit := func(s string) { a.Lock(); event("工坊", s); a.Unlock() }
 		run := func(onLine func(string), args ...string) error {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+			ctx, cancel := context.WithTimeout(a.shutdown, 30*time.Minute)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, c.Steam, args...)
-			cmd.Dir = filepath.Dir(c.Steam)
+			prepareSteam(cmd, c)
 			rd, e := cmd.StdoutPipe()
 			if e != nil {
 				return e
@@ -509,16 +481,22 @@ func steam(q Request) error {
 			}
 			scanner := bufio.NewScanner(rd)
 			scanner.Buffer(nil, 1<<20)
-			failed := false
+			failed, updated := false, false
 			for scanner.Scan() {
-				l := scanner.Text()
-				if strings.Contains(l, "ERROR") {
+				// Linux SteamCMD emits colour sequences even on a pipe. Match
+				// the same plain text as the event log, preserving log colours.
+				raw := scanner.Text()
+				l, _, _ := terminalLine(logText(raw), "")
+				if steamFailure.MatchString(l) || strings.HasPrefix(strings.TrimSpace(l), "ERROR ") {
 					failed = true
+				}
+				if q.Op == "update" && steamUpdated.MatchString(l) {
+					updated = true
 				}
 				if onLine != nil {
 					onLine(l)
 				} else if strings.TrimSpace(l) != "" {
-					logit(l)
+					logit(raw)
 				}
 			}
 			if scanner.Err() != nil {
@@ -530,11 +508,20 @@ func steam(q Request) error {
 			if failed {
 				return errors.New("SteamCMD 返回错误")
 			}
-			return scanner.Err()
+			if err := scanner.Err(); err != nil {
+				return err
+			}
+			if q.Op == "update" && !updated {
+				return errors.New("SteamCMD 未确认服务端更新成功，请检查上方输出")
+			}
+			return nil
 		}
 		if q.Op == "update" {
 			for _, n := range []string{"serversettings.xml", "config_player.xml"} {
-				if b, e := os.ReadFile(filepath.Join(c.Root, n)); e == nil {
+				if b, e := readConfigFile(c, n); e != nil && !os.IsNotExist(e) {
+					logit("无法读取配置，已中止更新 · " + e.Error())
+					return
+				} else if e == nil {
 					if os.MkdirAll("data/config-backups", 0700) != nil || os.WriteFile(filepath.Join("data/config-backups", stamp()+n), b, 0600) != nil {
 						logit("配置备份失败")
 						return
@@ -556,6 +543,19 @@ func steam(q Request) error {
 	return nil
 }
 func swapMod(dst, src, bak string) error {
+	// Go's CopyFS can preserve links. Check the staged tree (including
+	// rollback sources) before moving the current package out of the way.
+	if e := filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if (!d.IsDir() && !d.Type().IsRegular()) || reparse(path) {
+			return errors.New("模组包含链接或特殊文件，已取消替换")
+		}
+		return nil
+	}); e != nil {
+		return e
+	}
 	doc := etree.NewDocument()
 	if doc.ReadFromFile(filepath.Join(src, "filelist.xml")) != nil || doc.Root() == nil || !strings.EqualFold(doc.Root().Tag, "contentpackage") {
 		return errors.New("没有可用的模组清单或回滚版本")

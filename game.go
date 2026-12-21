@@ -16,7 +16,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -66,28 +65,20 @@ func fake() {
 		}
 	}
 }
+func external() bool { return externalAt(a.c.Root, gameExe()) }
 func gameExe() string {
 	if a.c.Exe != "" {
 		return a.c.Exe
 	}
-	return filepath.Join(a.c.Root, "DedicatedServer.exe")
+	return filepath.Join(a.c.Root, serverName)
 }
 func isExe(p, n string) bool {
 	s, e := os.Stat(p)
-	return e == nil && s.Mode().IsRegular() && filepath.IsAbs(p) && strings.EqualFold(filepath.Base(p), n)
-}
-func external() bool {
-	ps, _ := process.Processes()
-	for _, p := range ps {
-		if s, _ := p.Name(); strings.EqualFold(s, "DedicatedServer.exe") {
-			return true
-		}
-	}
-	return false
+	return e == nil && s.Mode().IsRegular() && filepath.IsAbs(p) && samePath(filepath.Base(p), n) && canExecute(p, s)
 }
 func start() error {
 	g := &a.game
-	if g.cmd != nil || a.busy != "" {
+	if a.closing || g.cmd != nil || a.busy != "" {
 		return errors.New("服务正在运行或维护")
 	}
 	if e := activatePaths(); e != nil {
@@ -103,51 +94,32 @@ func start() error {
 		exe, _ := os.Executable()
 		cmd = exec.Command(exe, "--fake-child")
 	} else {
-		if !isExe(gameExe(), "DedicatedServer.exe") || !filepath.IsAbs(a.c.Root) {
-			return errors.New("请先在面板设置中指定服务端目录和 DedicatedServer.exe")
+		if !isExe(gameExe(), serverName) || !filepath.IsAbs(a.c.Root) {
+			return errors.New("请先在面板设置中指定服务端目录和可执行的 " + serverName)
 		}
 		if external() {
-			return errors.New("检测到外部 DedicatedServer.exe，已阻止重复启动")
+			return errors.New("检测到该服务端已在面板外运行，已阻止重复启动")
 		}
 		cmd = exec.Command(gameExe())
 		if a.c.PlainPipe {
 			cmd.Args = append(cmd.Args, "-simpleio")
 		}
 		cmd.Dir = a.c.Root
+		if e := prepareGame(cmd, a.c); e != nil {
+			return e
+		}
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	readSecret()
 	g.recent = map[string]observation{}
 	g.inputFailed = false
 	g.offsets = map[string]int64{}
 	tail(true)
-	var in io.WriteCloser
-	var rd io.ReadCloser
-	var wait func() error
-	var e error
-	g.pty = false
 	g.style = ""
-	in, rd, wait, e = startPTY(cmd)
-	g.pty = e == nil
-	if !g.pty {
-		event("系统", "终端不可用，已切换到管道，游戏可能忽略输入 · "+e.Error())
-		in, e = cmd.StdinPipe()
-		if e != nil {
-			return e
-		}
-		reader, wr := io.Pipe()
-		rd = reader
-		cmd.Stdout = wr
-		cmd.Stderr = wr
-		cmd.Env = append(cmd.Environ(), "DOTNET_SYSTEM_CONSOLE_ALLOW_ANSI_COLOR_REDIRECTION=1")
-		if e = cmd.Start(); e != nil {
-			in.Close()
-			reader.Close()
-			wr.Close()
-			return e
-		}
-		wait = func() error { err := cmd.Wait(); wr.Close(); return err }
+	in, rd, wait, isPTY, e := launchConsole(cmd)
+	if e != nil {
+		return e
 	}
+	g.pty = isPTY
 	g.cmd = cmd
 	g.proc, _ = process.NewProcess(int32(cmd.Process.Pid))
 	g.in = in
@@ -188,6 +160,7 @@ func start() error {
 		defer a.Unlock()
 		tail(false)
 		g.cmd = nil
+		g.in = nil
 		g.proc = nil
 		g.state = "已停止"
 		g.players = nil
@@ -198,7 +171,7 @@ func start() error {
 		}
 		if g.stop {
 			event("系统", "服务已停止")
-			if g.restart {
+			if g.restart && !a.closing {
 				g.next = time.Now()
 			}
 			return
@@ -272,7 +245,7 @@ func stop(restart, force bool) error {
 	g.restart = restart
 	g.state = "停止中"
 	if force {
-		return g.cmd.Process.Kill()
+		return killGame(g.cmd)
 	}
 	return command("exit")
 }
@@ -379,7 +352,7 @@ func event(src, s string) {
 		fmt.Println("日志保存失败", e)
 	} else {
 		// The logged-in live console receives verbatim text, independently of
-		// the DPAPI round trip used by history. Keep only a short fallback.
+		// the decryption used by history. Keep only a short fallback.
 		if original.Msg != s && sealed == "" {
 			if a.game.liveOriginal == nil {
 				a.game.liveOriginal = map[int64]privateLine{}
@@ -410,7 +383,7 @@ func tail(init bool) {
 		root = filepath.Join(a.c.Root, "ServerLogs")
 	}
 	filepath.WalkDir(root, func(p string, d os.DirEntry, e error) error {
-		if e != nil || d.IsDir() || !strings.EqualFold(filepath.Ext(p), ".txt") {
+		if e != nil || !d.Type().IsRegular() || !strings.EqualFold(filepath.Ext(p), ".txt") || reparse(p) {
 			return nil
 		}
 		info, e := d.Info()
@@ -589,7 +562,7 @@ func snapshot(last int64) J {
 }
 func schedule() {
 	a.Lock()
-	if a.c.AutoGame {
+	if !a.closing && a.c.AutoGame {
 		if e := start(); e != nil {
 			event("系统", e.Error())
 		}
@@ -598,6 +571,10 @@ func schedule() {
 	prev := ""
 	for t := range time.Tick(2 * time.Second) {
 		a.Lock()
+		if a.closing {
+			a.Unlock()
+			return
+		}
 		checkWorkshop(t, false)
 		g := &a.game
 		if g.proc != nil {

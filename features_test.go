@@ -90,7 +90,7 @@ func TestDeleteInactive(t *testing.T) {
 func TestIncrementalWorkshop(t *testing.T) {
 	fixture(t)
 	c := a.c
-	c.Steam = filepath.Join(c.Root, "steamcmd.exe")
+	c.Steam = filepath.Join(c.Root, steamName)
 	cache := workshopPath(c)
 	add := func(base, dir, id, ts string) {
 		putFile(t, filepath.Join(base, dir, "filelist.xml"), fmt.Sprintf(`<contentpackage name="mod" steamworkshopid="%s" installtime="%s"/>`, id, ts))
@@ -216,7 +216,7 @@ func TestPerformance(t *testing.T) {
 func TestUnknownAndOfflineWorkshop(t *testing.T) {
 	fixture(t)
 	c := a.c
-	c.Steam = filepath.Join(c.Root, "steamcmd.exe")
+	c.Steam = filepath.Join(c.Root, steamName)
 	pkg := filepath.Join(localMods(), "202", "filelist.xml")
 	putFile(t, pkg, `<contentpackage name="custom"/>`)
 	noDownload := func(func(string), ...string) error { t.Fatal("unexpected download"); return nil }

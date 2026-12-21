@@ -34,6 +34,13 @@ func epTestTar(t *testing.T, files map[string][]byte) []byte {
 	return buf.Bytes()
 }
 
+func putLauncher(t *testing.T) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(a.c.Root, serverName), []byte("do not run"), 0700); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Only read file resources; never load the patch or run the server.
 func epFixture(t *testing.T) (epPackage, []byte) {
 	t.Helper()
@@ -47,21 +54,12 @@ func epFixture(t *testing.T) (epPackage, []byte) {
 			t.Fatal(e)
 		}
 	} else {
-		path := filepath.Join(os.Getenv("SystemRoot"), "System32", "kernel32.dll")
-		dll, e := os.ReadFile(path)
-		if e != nil {
-			t.Fatal(e)
-		}
-		v, e := epVersion(path)
-		if e != nil {
-			t.Fatal(e)
-		}
 		files := map[string][]byte{}
 		for name := range epAllowed {
 			files[name] = []byte("sample " + name)
 		}
-		files[epDLL] = dll
-		files[epDeps] = []byte(fmt.Sprintf(`{"runtimeTarget":{"name":"net/win-x64"},"targets":{"net/win-x64":{"DedicatedServer/%s":{}}}}`, v))
+		v := sampleAssembly(t, files)
+		files[epDeps] = []byte(fmt.Sprintf(`{"runtimeTarget":{"name":"net/%[1]s"},"targets":{"net/%[1]s":{"DedicatedServer/%[2]s":{}}}}`, epRID, v))
 		raw = epTestTar(t, files)
 	}
 	pkg, e := readEP(raw)
@@ -69,7 +67,7 @@ func epFixture(t *testing.T) (epPackage, []byte) {
 		t.Fatal(e)
 	}
 	t.Log("verified package", pkg.Version, len(pkg.Files))
-	putFile(t, filepath.Join(a.c.Root, "DedicatedServer.exe"), "do not run")
+	putLauncher(t)
 	putFile(t, filepath.Join(a.c.Root, epDLL), string(pkg.Files[epDLL])+"original")
 	putFile(t, filepath.Join(a.c.Root, "BarotraumaCore.dll"), "old")
 	return pkg, raw
@@ -206,7 +204,7 @@ func TestEPGuardrails(t *testing.T) {
 	}
 	a.demo = false
 	defer func() { a.demo = true }()
-	putFile(t, filepath.Join(a.c.Root, "DedicatedServer.exe"), "test")
+	putLauncher(t)
 	if _, e := epAction(Request{Op: "ep.install", Value: "other"}); e == nil {
 		t.Fatal("accepted wrong target")
 	}
@@ -276,7 +274,11 @@ func TestEPVersions(t *testing.T) {
 	if _, e := r.Stat(epBackupDir); !os.IsNotExist(e) {
 		t.Fatal("created backup for unreadable DLL")
 	}
-	for _, test := range []struct{ platform, version string }{{"linux-x64", pkg.Version}, {"win-x64", "0.0.0.1"}} {
+	wrongRID := "linux-x64"
+	if linux {
+		wrongRID = "win-x64"
+	}
+	for _, test := range []struct{ platform, version string }{{wrongRID, pkg.Version}, {epRID, "0.0.0.1"}} {
 		pkg.Files[epDeps] = []byte(fmt.Sprintf(`{"runtimeTarget":{"name":"net/%[1]s"},"targets":{"net/%[1]s":{"DedicatedServer/%[2]s":{}}}}`, test.platform, test.version))
 		if _, e := readEP(epTestTar(t, pkg.Files)); e == nil || !strings.Contains(e.Error(), "依赖清单") {
 			t.Fatal(e)
